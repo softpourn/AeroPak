@@ -3904,8 +3904,8 @@ def _rigid_arms(st, dt):
             # a skydiver's relaxed spread: upper arms out about 50 deg from the body, elbows bent, forearms
             # angled back up toward the head
             up_d = _norm(_add(_scale(o_, 0.65), _scale(down, 0.55)))[0]
-            fore_d = _norm(_add(_scale(o_, 0.35), _scale(down, -0.55)))[0]
-            _solve_arm(st, hs[sd], (up_d, fore_d, fore_d, _scale(down, 1.0)), eb * AIRBRAKE_ARMS)
+            # straight arms along that angle, palms turned forward (toward where you're flying)
+            _solve_arm(st, hs[sd], (up_d, up_d, up_d, _scale(down, -1.0)), eb * AIRBRAKE_ARMS)
         _rigid_legs(st, C, hl, hr, down, eb, spread=AIRBRAKE_SPREAD)
         return
     for sd in "lr":
