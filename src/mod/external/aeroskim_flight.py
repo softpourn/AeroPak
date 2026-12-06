@@ -333,6 +333,7 @@ class Flight:
 
         # toggles
         if f8 and not self.prev_f8:
+            log("F8 pressed")
             if self.flying:
                 self.disengage("(F8)")
             else:
@@ -350,6 +351,8 @@ class Flight:
             self.prev_space = True
         else:
             if space and not self.prev_space:
+                log(f"jump press ({'key' if key('SPACE') else 'pad'}) airborne={air} "
+                    f"gap={now - self.last_space_down:.2f}s")
                 if air and now - self.last_space_down <= self.opt("double_tap_window"):
                     self.last_space_down = 0.0
                     if self.flying:

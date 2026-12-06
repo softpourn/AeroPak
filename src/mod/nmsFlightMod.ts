@@ -2496,6 +2496,7 @@ class AeroSkimFlightMod(Mod):
         self._prev_f6 = inp["pose_cycle"]
 
         if inp["toggle_key"] and not self._prev_f8:
+            print("[AeroSkim] F8 pressed")
             if self.state.ship_flight_mode:
                 self._disengage_flight(reset_vel=False)
             else:
@@ -2516,7 +2517,12 @@ class AeroSkimFlightMod(Mod):
             self._prev_jump = True
             jump_now = True
         elif jump_now and not self._prev_jump:
-            if not is_grounded and (now - self._last_jump_down) <= self.state.double_tap_window:
+            src = "key" if self._input.key_down(self._input.VK_SPACE) else "pad"
+            gap = now - self._last_jump_down
+            print(f"[AeroSkim] jump press ({src}) grounded={is_grounded} gap={gap:.2f}s")
+            if is_grounded and gap <= self.state.double_tap_window:
+                print("[AeroSkim] double-tap ignored: on the ground (jump first, then double-tap in the air, or press F8)")
+            if not is_grounded and gap <= self.state.double_tap_window:
                 if self.state.ship_flight_mode:
                     self._disengage_flight(reset_vel=False)
                 else:
