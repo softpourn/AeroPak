@@ -2737,6 +2737,11 @@ def main():
                 else:
                     SPEED = throttle_speed(throttle)
                     fw = 1.0 if throttle > 0.0 else 0.0
+                if (not space and fin_ >= 0 and not reversing and not ab_locked and down("SHIFT")
+                        and SET.flight["afterburner_mode"] == "hold"):
+                    # AeroPak: holding boost flies at full boost speed from any throttle (a hover included),
+                    # like a ship's boost; letting go eases back to the throttle's speed
+                    SPEED, fw = MAX_SPEED, 1.0
             if space:
                 rk, st = st, 0
                 roll_v += max(-SPACE_ROLL_ACC * dt, min(SPACE_ROLL_ACC * dt, rk * SPACE_ROLL_RATE - roll_v))

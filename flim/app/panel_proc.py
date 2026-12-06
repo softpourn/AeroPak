@@ -5,6 +5,7 @@ import os
 import queue
 import struct
 import subprocess
+import sys
 import threading
 import time
 from collections import namedtuple
@@ -15,6 +16,8 @@ KIT = APP.name.lower() == "app"
 PKG = APP.parent if KIT else APP
 _RT = APP.parent / "runtime" / "python" / "python.exe"
 PY = _RT if _RT.exists() else APP / ".venv" / "Scripts" / "python.exe"
+if not PY.exists():  # AeroPak: no bundled runtime or venv: the Python running this (py -3.13)
+    PY = Path(sys.executable).with_name("python.exe")
 PYW = PY.with_name("pythonw.exe") if PY.with_name("pythonw.exe").exists() else PY
 FLIGHT = APP / "flight_planet.py"
 FLIGHT_OUT, FLIGHT_PREV = APP / "flight_out.txt", APP / "flight_out.prev.txt"
