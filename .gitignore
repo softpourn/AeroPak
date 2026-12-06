@@ -18,3 +18,7 @@ flim/app/nmspy_out.txt
 flim/app/nmspy_state/
 flim/settings.ini
 flim/panel.json
+flim/app/config.json
+flim/app/flight_out.txt
+flim/app/*.flag
+flim/app/*.pkl
