@@ -179,7 +179,7 @@ ROWS = [
             "slider", (0.3, 8.0, 0.1), _secs()),
         *(() if env == "space" else (
             Row("PROFILES", env, env, "coast_time", "Coast down",
-                lambda V, w=where: f"Let go of {K(V, 'forward')} (or R2) {w} and the throttle eases back to a hover "
+                lambda V, w=where: f"Let go of {K(V, 'forward')} (or Cross) {w} and the throttle eases back to a hover "
                                    "in this many seconds from full. 0: it stays where you leave it.",
                 "slider", (0, 30, 0.5), lambda v: "OFF" if float(v) <= 0 else f"{float(v):.1f} S"),)),
     )],
@@ -222,7 +222,10 @@ ROWS = [
     Row("VISUALS", "warp", "effects", "warp_effects", "Warp effects",
         "The cruise's streaks and tunnel glow.", "toggle", None, None),
     Row("VISUALS", "warp", "effects", "warp_blur", "Warp blur",
-        "The heaviest effect: turn it off on slower PCs.", "toggle", None, None),
+        "Screen blur and zoom on booms and the cruise. The heaviest effect: it can make the game stutter.",
+        "toggle", None, None),
+    Row("VISUALS", "warp", "effects", "warp_glow", "Warp glow",
+        "The coloured (green to blue) glow around you on booms and in the cruise.", "toggle", None, None),
     Row("VISUALS", "aim", "camera", "recenter_delay", "Camera re-centre delay",
         "Seconds the camera keeps where you aimed it before easing back behind you. The game's own: 0.4 s.",
         "slider", (0.0, 30.0, 0.5), _secs()),
@@ -272,6 +275,7 @@ _PAD_ON = (("pad", "enabled"), True, "The controller is off")
 NEEDS = {
     ("camera", "motion_blur"): [_FX_ON], ("camera", "effects_strength"): [_FX_ON], ("camera", "camera_kicks"): [_FX_ON],
     ("effects", "warp_blur"): [(("effects", "warp_effects"), True, "Warp effects are off")],
+    ("effects", "warp_glow"): [(("effects", "warp_effects"), True, "Warp effects are off")],
     ("hud", "space_map"): [(("hud", "hud"), True, "The HUD is off")],
     ("boom", "threshold"): [(("boom", "mode"), "auto", "Only for the automatic boom")],
     ("boom", "hold_boost"): [(("boom", "mode"), "auto", "Only for the automatic boom")],

@@ -143,16 +143,16 @@ def _yes(v, default=True):
     s = str(v).split(";")[0].split("#")[0].strip().lower()
     return True if s in ("yes", "true", "on", "1") else False if s in ("no", "false", "off", "0") else default
 def read_config(path=None):
-    cfg = dict(warp_effects=True, warp_blur=True, cruise_top=CRUISE_TOP)
+    cfg = dict(warp_effects=True, warp_blur=False, warp_glow=False, cruise_top=CRUISE_TOP)
     try:
         import settings
         S = settings.load(path, quiet=True)
     except Exception:
         return cfg
-    for name in ("warp_effects", "warp_blur"):
+    for name in ("warp_effects", "warp_blur", "warp_glow"):
         try:
-            v = S.effects[name] if name in S.effects else S.raw("effects").get(name, True)
-            cfg[name] = v if isinstance(v, bool) else _yes(v)
+            v = S.effects[name] if name in S.effects else S.raw("effects").get(name, cfg[name])
+            cfg[name] = v if isinstance(v, bool) else _yes(v, cfg[name])
         except Exception:
             pass
     try:
@@ -251,7 +251,7 @@ def boom_mix(booms, now):
 class State:
     def __init__(self, demo, cfg=None, shm=None, name=WARPFX_NAME):
         self.demo = demo
-        self.cfg = cfg or dict(warp_effects=True, warp_blur=True, cruise_top=CRUISE_TOP)
+        self.cfg = cfg or dict(warp_effects=True, warp_blur=False, warp_glow=False, cruise_top=CRUISE_TOP)
         self.t0 = time.perf_counter()
         self.shm = shm if shm is not None else bytearray(128) if demo else mmap.mmap(-1, 128, name)
         self.stop = False
@@ -542,6 +542,7 @@ def blur_loop(state):
                 time.sleep(IDLE_POLL)
                 continue
             s, spd, vx, vy, mix = w
+            fx.green_on = state.cfg.get("warp_glow", False)
             gx, gy, gw, gh = rect
             lay.alloc(gw, gh)
             sw, sh = gw // WORK, gh // WORK
@@ -732,7 +733,7 @@ class Streaks:
             a += np.float32(mix.veil)
         np.minimum(a, 255.0, out=a)
         out = self.lut[a.astype(np.uint8)]
-        if mix.green > 0.5:
+        if mix.green > 0.5 and getattr(self, "green_on", False):  # AeroPak: the green glow only with warp_glow
             out = glow_over(out, sw, sh, cx, cy, mix.green, BOOM_GREEN[3], BOOM_GREEN_COL)
         return out
     def _cruise_over(self, out, sw, sh):
@@ -874,7 +875,7 @@ def glow_loop(state):
             now = time.perf_counter()
             dt, last = min(0.2, now - last), now
             fx.blast = state.blast_in(now)
-            on = state.cfg.get("warp_effects", True) and fx.cruise_glow(dt, *state.cruise_glow_in(now),
+            on = state.cfg.get("warp_effects", True) and state.cfg.get("warp_glow", False) and fx.cruise_glow(dt, *state.cruise_glow_in(now),
                                                                           getattr(state, "scale", None))
             rect = game_rect() if on else None
             if rect is None:

@@ -446,39 +446,67 @@ swim_anims = swimswap.SwimSwaps()
 import waterspeed
 water_speed = waterspeed.WaterSpeed()
 class HazardFx:
-    """AeroPak: the game's hazard screen effects (frost, heat, toxic, radiation) off while flying, as in a ship:
-    GcUIGlobals.HazardScreenEffectStrength goes to 0 in flight and back to its own value on landing."""
+    """AeroPak: the game's hazard screen effects (frost, heat, toxic, radiation) off while flying, as in a ship.
+    The game draws them at its own option, cGcUserSettingsData.HazardEffectsStrength (Options > hazard effects);
+    that lives on the heap with no fixed pointer, so a background scan finds it once (by its neighbours'
+    values from GCUSERSETTINGSDATA.MXML). In flight it goes to 0 (with GcUIGlobals' strength), back on landing."""
+    US_AT, US_FIELDS = 0x6CB8, (("Filter", "i"), ("FireteamSessionCount", "i"), ("FlightSensitivityMode1", "i"),
+                                ("FlightSensitivityMode2", "i"), ("FrontendZoom", "f"), ("HazardEffectsStrength", "f"),
+                                ("HeadsetVibrationStrength", "i"))
     def __init__(self):
         rva = O.VALUES.get("hazard.UI_STRENGTH")
-        self.addr = (BASE + rva) if (BASE is not None and rva) else None
-        self.orig, self.zeroed, self.dead = None, False, self.addr is None
+        self.addrs = [(BASE + rva)] if (BASE is not None and rva) else []
+        self.orig, self.zeroed, self.dead = {}, False, False
+        import threading
+        threading.Thread(target=self._scan, daemon=True).start()
+    def _scan(self):
+        import re as _re
+        import pymem.pattern
+        import struct as _st
+        try:
+            exe = pymem.process.module_from_name(pm.process_handle, "NMS.exe").filename
+            mx = Path(exe).parent / "SETTINGS" / "GCUSERSETTINGSDATA.MXML"
+            txt = mx.read_text(encoding="utf-8", errors="replace")
+            vals = []
+            for name, kind in self.US_FIELDS:
+                m = _re.search(r'name="%s" value="([^"]+)"' % name, txt)
+                if not m:
+                    raise ValueError(f"{name} isn't in {mx.name}")
+                vals.append(int(m.group(1)) if kind == "i" else float(m.group(1)))
+            pat = _st.pack("<" + "".join(k for _, k in self.US_FIELDS), *vals)
+            hits = pymem.pattern.pattern_scan_all(pm.process_handle, _re.escape(pat), return_multiple=True) or []
+            found = [h + 20 for h in hits]
+            self.addrs = self.addrs + found
+            print(f"hazard screen effects: found the game's option ({len(found)} cop{'y' if len(found) == 1 else 'ies'})"
+                  + ("" if found else "; only the UI strength is turned down in flight"), flush=True)
+        except Exception as e:
+            print(f"hazard screen effects: couldn't find the game's option ({e!r})", flush=True)
     def update(self, flying):
         if self.dead:
             return
         want = flying and not SET.effects.get("hazard_effects_in_flight", False)
-        if want == self.zeroed:
-            return
         try:
-            if want:
-                v = pm.read_float(self.addr)
-                if not (math.isfinite(v) and 0.0 <= v <= 100.0):
-                    print(f"hazard screen effects: unexpected value {v!r}, left alone", flush=True)
-                    self.dead = True
-                    return
-                self.orig = v
-                pm.write_float(self.addr, 0.0)
-            elif self.orig is not None:
-                pm.write_float(self.addr, self.orig)
+            for a_ in list(self.addrs):
+                if want and a_ not in self.orig:
+                    v = pm.read_float(a_)
+                    if not (math.isfinite(v) and 0.0 <= v <= 100.0):
+                        self.addrs.remove(a_)
+                        continue
+                    self.orig[a_] = v
+                    pm.write_float(a_, 0.0)
+                elif not want and a_ in self.orig:
+                    pm.write_float(a_, self.orig.pop(a_))
             self.zeroed = want
         except Exception as e:
             print(f"hazard screen effects: couldn't change them ({e!r})", flush=True)
             self.dead = True
     def restore(self):
-        if self.zeroed and self.orig is not None:
+        for a_, v in list(self.orig.items()):
             try:
-                pm.write_float(self.addr, self.orig)
+                pm.write_float(a_, v)
             except Exception:
                 pass
+        self.orig.clear()
         self.zeroed = False
 hazard_fx = HazardFx()
 def cam_axes():

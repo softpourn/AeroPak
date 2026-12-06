@@ -205,11 +205,11 @@ PAD_DEFAULTS = dict(
     descend="X",
     roll_left="LB",
     roll_right="RB",
-    afterburner="B",
+    afterburner="LS",  # AeroPak: hold L3 to boost
     faster="RIGHT",
     slower="LEFT",
     sonic_boom="LB+RB",  # AeroPak: the warp, like the game's pulse drive (L1 + R1 held)
-    throttle_up="RT",    # AeroPak: thrust and brake, like a ship (R2 / L2)
+    throttle_up="A",     # AeroPak: hold Cross / A to thrust, L2 to brake
     throttle_down="LT",
     hard_brake="none",
     quit="LS+RS",
@@ -409,7 +409,8 @@ class FlightPad:
         if flying and self._ab_flick and keymap.get("afterburner"):
             keys.add(keymap["afterburner"])
         ab_ = c["afterburner"]  # AeroPak: the boost button counts as held (hold-to-boost, and warp in space)
-        if flying and len(ab_) == 1 and ab_[0] not in qset and self._val(ab_) > 0.5 and keymap.get("afterburner"):
+        if (flying and len(ab_) == 1 and self._val(ab_) > 0.5 and keymap.get("afterburner")
+                and not (ab_[0] in qset and all(self._val((b,)) > 0.5 for b in q))):  # both stick clicks = quit
             keys.add(keymap["afterburner"])
         self.climb_held = flying and self._val(c["climb"]) > 0.5
         self.descend_held = flying and self._val(c["descend"]) > 0.5
