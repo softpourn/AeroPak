@@ -59,9 +59,15 @@ def slots():
             g = s.gp
             out[i] = (g.buttons, g.lt, g.rt, g.lx, g.ly, g.rx, g.ry)
     return out
+try:  # AeroPak: PlayStation pads (DualSense / DualShock 4) read straight from HID
+    import ds5 as _ds5
+except Exception:
+    _ds5 = None
 class Pad:
     def __init__(self):
         self.connected = {}
+        self.ps = _ds5.Pads() if _ds5 is not None else None
+        self.ps_slots = {}
         self.next_scan = 0.0
         self.mask = self.prev = 0
         self.lx = self.ly = self.rx = self.ry = self.lt = self.rt = 0.0
@@ -116,6 +122,29 @@ class Pad:
             if math.hypot(*r) > math.hypot(*best_r):
                 best_r = r
             lt, rt = max(lt, _trig(g.lt)), max(rt, _trig(g.rt))
+        if self.ps is not None:
+            try:
+                ps_now = self.ps.poll(now)
+            except Exception:
+                ps_now = []
+            live_ = set()
+            for path_, name_, st_ in ps_now:
+                slot_ = self.ps_slots.setdefault(path_, 4 + len(self.ps_slots))
+                live_.add(slot_)
+                if slot_ not in self.connected:
+                    self.connected[slot_] = name_
+                    self.changes.append((now, f"connected ({name_})", slot_))
+                btn_, lt_, rt_, lx_, ly_, rx_, ry_ = st_
+                mask |= btn_
+                l, r = _stick(lx_, ly_, STICK_DEAD_L), _stick(rx_, ry_, STICK_DEAD_R)
+                if math.hypot(*l) > math.hypot(*best_l):
+                    best_l = l
+                if math.hypot(*r) > math.hypot(*best_r):
+                    best_r = r
+                lt, rt = max(lt, _trig(lt_)), max(rt, _trig(rt_))
+            for slot_ in [k for k in self.connected if k >= 4 and k not in live_]:
+                del self.connected[slot_]
+                self.changes.append((now, "disconnected", slot_))
         if self.mock is not None:
             m = self.mock()
             if m is not None:
@@ -160,7 +189,8 @@ class Pad:
             return
         v = _Vib(int(max(0.0, min(1.0, lo)) * 65535), int(max(0.0, min(1.0, hi)) * 65535))
         for i in list(self.connected):
-            _xi.XInputSetState(i, ctypes.byref(v))
+            if i < 4:  # PlayStation pads (slot 4+) don't rumble from here
+                _xi.XInputSetState(i, ctypes.byref(v))
     def rumble(self, lo, hi, secs):
         self._vib(lo, hi)
         self.rumble_until = time.perf_counter() + secs
@@ -178,7 +208,9 @@ PAD_DEFAULTS = dict(
     afterburner="B",
     faster="RIGHT",
     slower="LEFT",
-    sonic_boom="RS",
+    sonic_boom="LB+RB",  # AeroPak: the warp, like the game's pulse drive (L1 + R1 held)
+    throttle_up="RT",    # AeroPak: thrust and brake, like a ship (R2 / L2)
+    throttle_down="LT",
     hard_brake="none",
     quit="LS+RS",
     stick_deadzone=str(STICK_DEAD_L),
@@ -192,7 +224,7 @@ PAD_DEFAULTS = dict(
 )
 PULSE = 0.06
 FLIGHT_ONLY = ("climb", "descend", "roll_left", "roll_right", "afterburner", "faster", "slower",
-               "sonic_boom", "hard_brake", "quit")
+               "sonic_boom", "hard_brake", "quit", "throttle_up", "throttle_down")
 RETIRED_PAD = ("shoulder_swap", "barrel_left", "barrel_right")
 FLICK_WINDOW = 0.4
 TRIGGER_BITS = dict(LT=0x10000, RT=0x20000)
@@ -246,7 +278,7 @@ def load_pad_settings(path=None, log=print):
             out[k] = f
         else:
             c = _parse_combo(v)
-            if c is None or (k != "quit" and len(c) > 1):
+            if c is None or (k not in ("quit", "sonic_boom") and len(c) > 1):
                 log(f"settings.ini [pad]: '{k} = {v}' isn't a pad button I know "
                     f"(A B X Y LB RB LT RT LS RS BACK START UP DOWN LEFT RIGHT, or none), using {d}")
                 c = _parse_combo(d)
@@ -402,11 +434,17 @@ class FlightPad:
         if not self.cfg["enabled"] or not self.active:
             return fw, st, cl
         p = self.pad
+        thr_ = ((self._val(self.cfg.get("throttle_up") or ()) - self._val(self.cfg.get("throttle_down") or ()))
+                if self.flying else 0.0)
         if kb_fw is not None:
             fw = kb_fw
+        elif thr_:
+            fw = thr_  # AeroPak: R2 / L2 thrust and brake, analog
         elif p.ly:
             fw = self._curve(p.ly)
         rb_ = (self._val(self.cfg["roll_right"]) - self._val(self.cfg["roll_left"])) if self.flying else 0.0
+        if self.flying and rb_ and self._val(self.cfg["roll_right"]) > 0.5 and self._val(self.cfg["roll_left"]) > 0.5:
+            rb_ = 0.0  # both shoulders held = the warp, not a roll
         if kb_st is not None:
             st = kb_st
         elif rb_:
@@ -423,13 +461,16 @@ class FlightPad:
     def card(self):
         c = self.cfg
         n = lambda k: "+".join(c[k]) or "-"
-        state = "found" if slots() else "none plugged in yet (picked up when you plug one in)"
+        state = ("found" if slots() or (self.pad.connected if hasattr(self.pad, "connected") else None)
+                 else "none plugged in yet (picked up when you plug one in)")
         brake = f"{n('hard_brake')} or double-flick the stick back" if c["hard_brake"] else "double-flick the stick back"
         ab_ = (f"{n('afterburner')} or double-flick the stick up" if c["afterburner"]
                else "double-flick the stick up")
-        return (f"controller {state}: double-tap {n('fly_toggle')} fly, left stick move, right stick camera; "
-                f"flying: {n('climb')}/{n('descend')} up/down, {n('roll_left')}/{n('roll_right')} roll "
-                f"(a sidestep at a hover), {ab_} afterburner, {n('sonic_boom')} sonic boom / interplanetary, "
+        return (f"controller {state} (PlayStation: Cross = A, Circle = B, Square = X, Triangle = Y, L1/R1 = LB/RB, "
+                f"L2/R2 = LT/RT): double-tap {n('fly_toggle')} fly, left stick move, right stick camera; "
+                f"flying: {n('throttle_up')}/{n('throttle_down')} thrust/brake, "
+                f"{n('climb')}/{n('descend')} up/down, {n('roll_left')}/{n('roll_right')} roll "
+                f"(a sidestep at a hover), hold {ab_} boost, hold {n('sonic_boom')} in space warp, "
                 f"{brake} hard brake, "
                 + ("" if {"faster", "slower"} <= self.inert else f"{n('faster')}/{n('slower')} speed, ")
                 + f"hold {n('quit')} quit (the game ignores those buttons while you fly; on foot they're the game's)")

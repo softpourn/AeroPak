@@ -1663,6 +1663,7 @@ def main():
     pub_slow_t, mods_off_, pmode_ = 0.0, False, None
     ctl_pending, ctl_track_stop = [], []
     settings_gen, raise_req, panel_launch_t, sts_err = 0, 0, -9.0, False
+    panel_flag_t = 0.0
     loop_n_, loop_t0_ = 0, time.perf_counter()
     dock_check = 0.0
     pull = None
@@ -1885,7 +1886,15 @@ def main():
             except Exception:
                 pass
             break
-        if pressed("PANEL"):
+        panel_q_ = False
+        if now >= panel_flag_t:  # AeroPak: the quick menu's Suit Control entry (limbjets_core writes the flag)
+            panel_flag_t = now + 0.25
+            try:
+                (HERE / "panel_open.flag").unlink()
+                panel_q_ = True
+            except OSError:
+                pass
+        if pressed("PANEL") or panel_q_:
             pid_, alive_, _ = CTRL.panel()
             try:
                 hk_ = bool(struct.unpack_from(_control.CTL_BEAT_FMT, CTRL.ctl, _control.CTL_BEAT_OFF)[1] & 4)

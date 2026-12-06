@@ -182,7 +182,7 @@ def control_card():
         f"  {n('forward') + ' / ' + n('back'):<26} throttle up / down (it stays where you leave it)",
         f"  {n('left') + '/' + n('right') + ' + mouse':<26} steer (you fly where you look)",
         f"  {n('climb') + ' / ' + n('descend'):<26} climb / descend",
-        f"  {'hold ' + n('afterburner'):<26} boost (in space: hold to charge and raise the warp)",
+        f"  {'hold ' + n('afterburner'):<26} boost, on planets and in space",
         f"  {'sonic boom':<26} fires by itself as you pass the threshold speed (Suit Control > POWERS)",
         f"  {'hold SPACE in space':<26} warp (the game's pulse drive): stage 1, keep holding = 2 / 3 ({n('back')}: down)",
         f"  {'double-tap ' + n('back'):<26} hard brake",

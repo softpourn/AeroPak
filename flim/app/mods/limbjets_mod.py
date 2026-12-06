@@ -23,6 +23,7 @@ import offsets as O
 RVA_REFRESH = O.rva("limbjets_mod.RefreshJetpackEffect")
 RVA_QMENU_ADD = O.rva("limbjets_mod.QuickMenuAddAction")
 RVA_JET_BUILDER = O.rva("limbjets_mod.JetLocatorBuilder")
+RVA_QA_TRIGGER = O.rva("limbjets_core.RVA_QA_TRIGGER")  # AeroPak: cGcQuickActionMenu::TriggerAction
 log.info("limbjets mod loaded")
 class LimbJets(Mod):
     __author__ = "DooDooDevan"
@@ -79,6 +80,11 @@ class LimbJets(Mod):
                  func_def=FUNCDEF(restype=c_uint64, argtypes=[c_uint64, c_uint64]), detour_time="after")
     def qmenu_add_after(self, actions, action):
         self._call("qmenu_add_after", actions, action)
+    @manual_hook("QuickActionTrigger", offset=RVA_QA_TRIGGER,
+                 func_def=FUNCDEF(restype=c_bool, argtypes=[c_uint64, c_uint64, c_bool]), detour_time="before")
+    def qa_trigger_before(self, this, action, as_menu):
+        # AeroPak: the quick menu's Suit Control entry
+        self._call("qa_trigger_before", this, action, as_menu)
     @manual_hook("JetLocatorBuilder", offset=RVA_JET_BUILDER,
                  func_def=FUNCDEF(restype=c_bool, argtypes=[c_uint64, c_uint32]), detour_time="before")
     def builder_before(self, cap, node):

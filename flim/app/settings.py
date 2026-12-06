@@ -335,8 +335,9 @@ def _value_text(sec, key, value, pad_defs):
         combo = xpad._parse_combo(text)
         if combo is None:
             raise SettingsError(f"{where}: '{text}' isn't a pad button I know", (sec, key))
-        if len(combo) > 1 and key != "quit":
-            raise SettingsError(f"{where}: only quit can be a combination (with +)", (sec, key))
+        if len(combo) > 1 and key not in ("quit", "sonic_boom"):
+            raise SettingsError(f"{where}: only quit and sonic_boom (the warp) can be a combination (with +)",
+                                (sec, key))
         return "+".join(combo) if combo else "none"
     default = DEFAULTS[sec][key]
     if sec == "keys" and key in KEY_SETTINGS:

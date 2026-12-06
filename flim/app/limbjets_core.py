@@ -367,7 +367,29 @@ def _adopt(st, this):
     st.rebuild = True
     st.body_diag_at = now + 3.0
     return True
+def _qmenu_dump_due(st):
+    due = getattr(st, "qdump_due", None)
+    if due is None or time.perf_counter() < due:
+        return
+    st.qdump_due = None
+    data_ = c_uint64.from_address(BASE + CAM_DATA).value
+    inst = data_ + QA_MENU if data_ else 0
+    if not inst or c_uint64.from_address(inst).value != BASE + QA_VTABLE:
+        return
+    seen = st.qdump_seen = getattr(st, "qdump_seen", {})
+    for d_ in range(3):
+        cap_d, n_d, ptr_d = _qmenu_entries(inst, d_)
+        if not ptr_d or not 0 < n_d <= cap_d <= 64:
+            continue
+        sig = tuple(ctypes.c_int32.from_address(ptr_d + k * MENU_ACTION_SIZE + 4).value for k in range(n_d))
+        if seen.get(d_) != sig:
+            seen[d_] = sig
+            _qmenu_dump(inst, ptr_d, n_d, f"depth {d_}")
 def update(st, this):
+    try:
+        _qmenu_dump_due(st)
+    except Exception as e:
+        log.info(f"quick menu dump failed {e!r}")
     this = addr(this)
     if not this:
         return
@@ -4293,9 +4315,69 @@ QMENU_EXTRA = ((QA_SUMMON_NEXUS, 0xA098), (QA_GALAXY_MAP, 0xA0D8))
 QA_PHOTO_MODE = 0x15
 RVA_CAN_SUMMON_NEXUS = O.rva("limbjets_core.RVA_CAN_SUMMON_NEXUS")
 _can_summon_nexus = CFUNCTYPE(c_bool, c_void_p, c_uint32)(BASE + RVA_CAN_SUMMON_NEXUS)
+def _qmenu_dump(inst, ptr, n_, tag):
+    """AeroPak: log the quick menu's entries (read only), to learn icons / labels for a Suit Control entry."""
+    rows = []
+    for k in range(n_):
+        e_ = ptr + k * MENU_ACTION_SIZE
+        nm_ = ctypes.string_at(e_ + 0x98, 0x40).split(b"\0")[0].decode(errors="replace")
+        id_ = ctypes.string_at(e_ + 0x88, 0x10).split(b"\0")[0].decode(errors="replace")
+        rows.append(f"[{k}] icon={ctypes.c_int32.from_address(e_).value} act={ctypes.c_int32.from_address(e_ + 4).value} "
+                    f"dis={ctypes.c_uint8.from_address(e_ + 0x4C).value} id='{id_}' name='{nm_}' "
+                    f"hot={ctypes.c_int32.from_address(e_ + 0xD8).value}")
+    icons = [ctypes.c_int32.from_address(inst + o_).value for o_ in range(0xA060, 0xA100, 4)]
+    log.info(f"quick menu {tag}: {n_} entries: " + " | ".join(rows) + f" || icon slots A060..: {icons}")
+SUIT_ENTRY_ID = b"FLIMSUIT"
+PANEL_FLAG = os.path.join(ROOT, "panel_open.flag")
+QA_VEHICLE_SUBMENU = 7
+SUIT_ENTRY_NAME = b"SUIT CONTROL"
+def _suit_entry(inst, actions, action):
+    """AeroPak: a Suit Control entry in the Summon submenu, right after the Exocraft (vehicles) entry."""
+    if not action or ctypes.c_int32.from_address(action + 4).value != QA_VEHICLE_SUBMENU:
+        return
+    for d_ in range(3):
+        if actions == inst + QA_TABLE + 8 + 16 * d_:
+            break
+    else:
+        return
+    cap, n_, ptr = _qmenu_entries(inst, d_)
+    if not ptr or n_ == 0 or n_ + 1 > cap:
+        return
+    for k in range(n_):
+        if ctypes.string_at(ptr + k * MENU_ACTION_SIZE + 0x88, len(SUIT_ENTRY_ID)) == SUIT_ENTRY_ID:
+            return
+    src = ptr + (n_ - 1) * MENU_ACTION_SIZE
+    dst = ptr + n_ * MENU_ACTION_SIZE
+    ctypes.memmove(dst, src, MENU_ACTION_SIZE)
+    ctypes.memset(dst + 0x88, 0, 0x10)
+    ctypes.memmove(dst + 0x88, SUIT_ENTRY_ID, len(SUIT_ENTRY_ID))
+    ctypes.memset(dst + 0x98, 0, 0x40)
+    ctypes.memmove(dst + 0x98, SUIT_ENTRY_NAME, len(SUIT_ENTRY_NAME))
+    ctypes.c_uint8.from_address(dst + 0x4C).value = 0
+    ctypes.c_uint32.from_address(inst + QA_TABLE + 12 + 16 * d_).value = n_ + 1
+def qa_trigger_before(st, this, action, as_menu):
+    """AeroPak: picking the quick menu's Suit Control entry: make the game see a no-op action, and ask the
+    flight script to open Suit Control (it watches panel_open.flag)."""
+    if not action or ctypes.string_at(action + 0x88, len(SUIT_ENTRY_ID)) != SUIT_ENTRY_ID:
+        return
+    ctypes.c_int32.from_address(action + 4).value = 0
+    try:
+        with open(PANEL_FLAG, "w") as f_:
+            f_.write(str(time.time()))
+        log.info("quick menu: Suit Control")
+    except OSError as e:
+        log.info(f"quick menu: Suit Control flag failed {e!r}")
 def qmenu_add_after(st, actions, action):
     data_ = c_uint64.from_address(BASE + CAM_DATA).value
     inst = data_ + QA_MENU if data_ else 0
+    if inst:
+        st.qdump_due = time.perf_counter() + 0.3  # AeroPak: log the menu's entries once it's built
+        try:
+            _suit_entry(inst, actions, action)
+        except Exception as e:
+            if "suit_entry" not in st.errors:
+                st.errors.add("suit_entry")
+                log.info(f"quick menu: adding Suit Control failed {e!r}")
     if not inst or actions != inst + QA_TABLE + 8 or not action:
         return
     if _JET is not None:
