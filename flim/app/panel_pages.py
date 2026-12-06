@@ -177,6 +177,11 @@ ROWS = [
         Row("PROFILES", env, env, "acceleration", "Acceleration",
             lambda V, w=where: f"Seconds holding {K(V, 'forward')} takes from a hover to full throttle {w}.",
             "slider", (0.3, 8.0, 0.1), _secs()),
+        *(() if env == "space" else (
+            Row("PROFILES", env, env, "coast_time", "Coast down",
+                lambda V, w=where: f"Let go of {K(V, 'forward')} (or R2) {w} and the throttle eases back to a hover "
+                                   "in this many seconds from full. 0: it stays where you leave it.",
+                "slider", (0, 30, 0.5), lambda v: "OFF" if float(v) <= 0 else f"{float(v):.1f} S"),)),
     )],
     Row("SOUND", "master", "sound", "sound_volume", "Master volume",
         "Every mod sound. It changes when you let go of the slider.", "slider", (0, 1000, 50), _pct(0.1)),
@@ -211,6 +216,9 @@ ROWS = [
         "JETPACK: you fly like the game's own jetpack, with its glow and no flame trail. IRON MAN: the hands-out "
         "hover, palms tilting back as the throttle opens, and backpack flames on the afterburner.",
         "choice", (("jetpack", "jetpack"), ("ironman", "iron man")), None),
+    Row("VISUALS", "camera", "effects", "hazard_effects_in_flight", "Hazard effects in flight",
+        "Off: the game's frost, heat, toxic and radiation screen effects stay away while you fly, as in a ship "
+        "(they come back when you land). Your protection still drains as usual.", "toggle", None, None),
     Row("VISUALS", "warp", "effects", "warp_effects", "Warp effects",
         "The cruise's streaks and tunnel glow.", "toggle", None, None),
     Row("VISUALS", "warp", "effects", "warp_blur", "Warp blur",
@@ -269,7 +277,8 @@ NEEDS = {
     ("boom", "hold_boost"): [(("boom", "mode"), "auto", "Only for the automatic boom")],
     ("boom", "refill_time"): [(("boom", "mode"), "manual", "Only for manual blasts")],
     **{(env, k): [(("profiles", "auto"), True, "Flight profiles are off")]
-       for env in ("planet", "space", "water") for k in ("default_speed", "top_speed", "boost", "acceleration")},
+       for env in ("planet", "space", "water")
+       for k in ("default_speed", "top_speed", "boost", "acceleration", "coast_time")},
     **{k: [(("profiles", "auto"), False, "Set per place on PROFILES")]
        for k in (("flight", "max_speed"), ("flight", "afterburner_power"), ("flight", "throttle_up_time"))},
     ("sound", "hum_volume"): [(("sound", "interplanetary"), True, "The interplanetary sounds are off")],

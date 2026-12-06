@@ -445,6 +445,42 @@ import swimswap
 swim_anims = swimswap.SwimSwaps()
 import waterspeed
 water_speed = waterspeed.WaterSpeed()
+class HazardFx:
+    """AeroPak: the game's hazard screen effects (frost, heat, toxic, radiation) off while flying, as in a ship:
+    GcUIGlobals.HazardScreenEffectStrength goes to 0 in flight and back to its own value on landing."""
+    def __init__(self):
+        rva = O.VALUES.get("hazard.UI_STRENGTH")
+        self.addr = (BASE + rva) if (BASE is not None and rva) else None
+        self.orig, self.zeroed, self.dead = None, False, self.addr is None
+    def update(self, flying):
+        if self.dead:
+            return
+        want = flying and not SET.effects.get("hazard_effects_in_flight", False)
+        if want == self.zeroed:
+            return
+        try:
+            if want:
+                v = pm.read_float(self.addr)
+                if not (math.isfinite(v) and 0.0 <= v <= 100.0):
+                    print(f"hazard screen effects: unexpected value {v!r}, left alone", flush=True)
+                    self.dead = True
+                    return
+                self.orig = v
+                pm.write_float(self.addr, 0.0)
+            elif self.orig is not None:
+                pm.write_float(self.addr, self.orig)
+            self.zeroed = want
+        except Exception as e:
+            print(f"hazard screen effects: couldn't change them ({e!r})", flush=True)
+            self.dead = True
+    def restore(self):
+        if self.zeroed and self.orig is not None:
+            try:
+                pm.write_float(self.addr, self.orig)
+            except Exception:
+                pass
+        self.zeroed = False
+hazard_fx = HazardFx()
 def cam_axes():
     r = viewdir.cam_axes(pm, BASE) if viewdir is not None and BASE is not None else None
     if r is None:
@@ -812,6 +848,11 @@ def apply_profile(env):
     if env == "water":
         WATER_MAX_SPEED = MAX_SPEED
     return True
+def coast_time(env):
+    """AeroPak: seconds the throttle takes from full back to a hover with the accelerator let go (0 = never)."""
+    if env == "space" or not SET.profiles.get("auto", True):
+        return 0.0
+    return float(getattr(SET, env).get("coast_time", 0.0))
 def throttle_step(t, fin, dt, now, lock):
     if fin > 0:
         return min(1.0, t + fin * dt / THROTTLE_UP), None, False
@@ -2003,6 +2044,7 @@ def main():
                          "brake_left": 1.0 if on and side_ and ka_ and ks_ else 0.0,
                          "brake_right": 1.0 if on and side_ and kd_ and ks_ else 0.0})
         water_speed.update(on)
+        hazard_fx.update(on and not suspended)
         swim_anims.update(on and water, (kw_ or carried_) and not quarter_, ks_ or (on and THROTTLE_MODE and reversing),
                           ka_ and side_, kd_ and side_)
         dt, last = min(now - last, 0.05), now
@@ -2781,11 +2823,18 @@ def main():
             if apply_profile(env_) and env_ != prof_env:
                 if prof_env is not None:
                     print(f"flight profile: {env_.upper()} (top {MAX_SPEED:g}, boost x{AFTERBURNER:g})", flush=True)
-                    if on and THROTTLE_MODE and not cruise:
+                    if on and THROTTLE_MODE and not cruise and "space" in (env_, prof_env):
+                        # planet <-> space only: skimming water flips water <-> planet too often for this
                         throttle = throttle_for(getattr(SET, env_)["default_speed"])
             prof_env = env_
             if THROTTLE_MODE:
                 throttle, thr_lock, reversing = throttle_step(throttle, fin_, dt, now, thr_lock)
+                coast_ = coast_time(env_)
+                if (coast_ > 0.0 and fin_ == 0 and throttle > 0.0 and not cruise and not suspended
+                        and not (SET.flight["afterburner_mode"] == "hold" and down("SHIFT"))):
+                    # AeroPak: in an atmosphere (or water) the throttle eases back to a hover when you leave
+                    # the accelerator alone; in space it stays where you leave it
+                    throttle = max(0.0, throttle - dt / coast_)
                 if suspended:
                     throttle, reversing = 0.0, False
                     thr_lock = now + THROTTLE_DETENT
@@ -3651,6 +3700,10 @@ def _cleanup():
         pass
     try:
         water_speed.restore()
+    except Exception:
+        pass
+    try:
+        hazard_fx.restore()
     except Exception:
         pass
     try:

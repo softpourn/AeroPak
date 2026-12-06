@@ -110,7 +110,8 @@
     "viewdir.MGR_VTABLE": 78786096,
     "viewdir.PLAYER_OFF": 7523984,
     "viewdir.PLAYER_UP": 800,
-    "waterspeed.BLOCK": 87236016
+    "waterspeed.BLOCK": 87236016,
+    "hazard.UI_STRENGTH": 87009744
   },
   "report": {
     "charstate.OFFSET": {
@@ -580,6 +581,11 @@
       "status": "verified",
       "how": "GcPlayerGlobals underwater block reads 1025 / -20 / 0.3 live",
       "note": "UnderwaterForce reads 18 (stock 15; mods change it)"
+    },
+    "hazard.UI_STRENGTH": {
+      "value": "0x52FA9D0",
+      "status": "found",
+      "how": "NMS.py globals pattern GcUIGlobals + HazardScreenEffectStrength"
     }
   }
 }

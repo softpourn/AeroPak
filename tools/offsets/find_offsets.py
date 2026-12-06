@@ -435,6 +435,13 @@ def static_phase(img: PEImage, res: Results, old_exe=None):
         res.set("waterspeed.BLOCK", pg + pg_off, "found", "NMS.py globals pattern GcPlayerGlobals + UnderwaterFluidDensity")
     else:
         res.missing("waterspeed.BLOCK", "NMS.py GcPlayerGlobals.UnderwaterFluidDensity")
+    ui = globs.get("GcUIGlobals")
+    ui_off = nmspy_struct_offsets(nsrc, "cGcUIGlobals").get("HazardScreenEffectStrength")
+    if ui and ui_off is not None:
+        # AeroPak: hazard screen effects off while flying, as in a ship
+        res.set("hazard.UI_STRENGTH", ui + ui_off, "found", "NMS.py globals pattern GcUIGlobals + HazardScreenEffectStrength")
+    else:
+        res.missing("hazard.UI_STRENGTH", "NMS.py GcUIGlobals.HazardScreenEffectStrength")
 
     types_src, exported_src = nmspy_types_src()
     if types_src is None:
