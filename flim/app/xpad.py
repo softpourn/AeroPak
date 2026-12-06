@@ -212,6 +212,9 @@ PAD_DEFAULTS = dict(
     throttle_up="A",     # AeroPak: hold Cross / A to thrust, L2 to brake
     throttle_down="LT",
     hard_brake="none",
+    steer="yes",       # AeroPak: flying, the left stick steers like a ship; the right stick looks around
+    stick_up="dive",   # pushing the left stick up: dive (like a ship) or climb
+    steer_speed="1.0",
     quit="LS+RS",
     stick_deadzone=str(STICK_DEAD_L),
     trigger_deadzone=str(TRIGGER_DEAD),
@@ -259,15 +262,21 @@ def load_pad_settings(path=None, log=print):
     out = {}
     for k, d in PAD_DEFAULTS.items():
         v = cfg[k]
-        if k in ("enabled", "rumble"):
+        if k == "stick_up":
+            out[k] = v.lower() if v.lower() in ("dive", "climb") else d
+            if v.lower() not in ("dive", "climb"):
+                log(f"settings.ini [pad]: '{k} = {v}' should be dive or climb, using {d}")
+            continue
+        if k in ("enabled", "rumble", "steer"):
             b = v.lower() in ("yes", "true", "on", "1")
             if v.lower() not in ("yes", "true", "on", "1", "no", "false", "off", "0"):
                 log(f"settings.ini [pad]: '{k} = {v}' should be yes or no, using {d}")
                 b = d == "yes"
             out[k] = b
         elif k in ("stick_deadzone", "trigger_deadzone", "move_threshold", "stick_curve", "double_tap_window",
-                   "quit_hold", "rumble_strength"):
-            lim = {"stick_curve": (0.5, 4.0), "double_tap_window": (0.15, 1.0), "quit_hold": (0.0, 5.0)}.get(k, (0.0, 0.95))
+                   "quit_hold", "rumble_strength", "steer_speed"):
+            lim = {"stick_curve": (0.5, 4.0), "double_tap_window": (0.15, 1.0), "quit_hold": (0.0, 5.0),
+                   "steer_speed": (0.2, 3.0)}.get(k, (0.0, 0.95))
             try:
                 f = float(v)
                 if not lim[0] <= f <= lim[1]:
@@ -355,6 +364,9 @@ class FlightPad:
         thf = th if side else th * 0.6
         for name, v in (("forward", p.ly), ("back", -p.ly)):
             self.move[name] = v > (thf * 0.7 if self.move[name] else thf)
+        if flying and c.get("steer"):
+            for k in self.move:  # AeroPak: the left stick steers instead of moving you
+                self.move[k] = False
         q = c["quit"]
         if flying and q and all(self._val((b,)) > 0.5 for b in q):
             self.quit_since = self.quit_since or now
@@ -441,7 +453,7 @@ class FlightPad:
             fw = kb_fw
         elif thr_:
             fw = thr_  # AeroPak: R2 / L2 thrust and brake, analog
-        elif p.ly:
+        elif p.ly and not self.steering():
             fw = self._curve(p.ly)
         rb_ = (self._val(self.cfg["roll_right"]) - self._val(self.cfg["roll_left"])) if self.flying else 0.0
         if self.flying and rb_ and self._val(self.cfg["roll_right"]) > 0.5 and self._val(self.cfg["roll_left"]) > 0.5:
@@ -450,7 +462,7 @@ class FlightPad:
             st = kb_st
         elif rb_:
             st = rb_
-        elif p.lx and not (self.flying and self.forward):
+        elif p.lx and not (self.flying and self.forward) and not self.steering():
             st = self._curve(p.lx)
         if kb_cl is not None:
             cl = kb_cl
@@ -459,6 +471,16 @@ class FlightPad:
             if up or dn:
                 cl = up - dn
         return fw, st, cl
+    def steering(self):
+        """AeroPak: True while the left stick steers (flying with the pad, ship style)."""
+        return bool(self.cfg["enabled"] and self.active and self.flying and self.cfg.get("steer"))
+    def steer_axes(self):
+        """(yaw, pitch) from the left stick, -1..1 each: yaw + = right, pitch + = nose up."""
+        if not self.steering():
+            return 0.0, 0.0
+        p = self.pad
+        y = self._curve(p.ly) * (-1.0 if self.cfg.get("stick_up", "dive") == "dive" else 1.0)
+        return self._curve(p.lx), y
     def card(self):
         c = self.cfg
         n = lambda k: "+".join(c[k]) or "-"
@@ -470,7 +492,8 @@ class FlightPad:
         return (f"controller {state} (PlayStation: Cross = A, Circle = B, Square = X, Triangle = Y, L1/R1 = LB/RB, "
                 f"L2/R2 = LT/RT): double-tap {n('fly_toggle')} fly, left stick move, right stick camera; "
                 f"flying: {n('throttle_up')}/{n('throttle_down')} thrust/brake, "
-                f"{n('climb')}/{n('descend')} up/down, {n('roll_left')}/{n('roll_right')} roll "
+                + ("left stick steers like a ship, " if c.get("steer") else "")
+                + f"{n('climb')}/{n('descend')} up/down, {n('roll_left')}/{n('roll_right')} roll "
                 f"(a sidestep at a hover), hold {ab_} boost, hold {n('sonic_boom')} in space warp, "
                 f"{brake} hard brake, "
                 + ("" if {"faster", "slower"} <= self.inert else f"{n('faster')}/{n('slower')} speed, ")

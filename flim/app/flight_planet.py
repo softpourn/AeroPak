@@ -86,6 +86,9 @@ TURN_GRIP = 4.0
 LEVEL_DEADZONE = math.radians(12)
 LOOK_PITCH_FULL = math.radians(28)
 YAW_RATE_MAX = math.radians(720)
+STEER_YAW_RATE = math.radians(100)    # AeroPak: the left stick's turn rate at full tilt (pad steering)
+STEER_PITCH_RATE = math.radians(75)
+PAD_CENTER_DELAY = 0.4                # and how soon the camera swings back behind you after a look around
 PITCH_RATE_MAX = math.radians(270)
 PITCH_LIMIT = math.radians(85)
 CARVE_RATE_MAX = math.radians(240)
@@ -1183,6 +1186,7 @@ class Steer:
         self.view, self.view_t = None, 0.0
         self.cand, self.cand_since, self.cand_t = None, 0.0, 0.0
         self.yaw_sign = 1.0
+        self.stick_was = False
     def set_up(self, up):
         self.up = unit(np.asarray(up, dtype=np.float64))
         if self.head is not None:
@@ -1202,10 +1206,28 @@ class Steer:
             if now - self.cand_since >= SNAP_CONFIRM:
                 self.view, self.view_t, self.cand = view, now, None
         return self.view
-    def update(self, dt, view, now, true_view=True):
+    def update(self, dt, view, now, true_view=True, stick=None):
         up = self.up
         hold = HEAD_HOLD if true_view else STUB_HOLD
         view = self._accept(view, now)
+        if stick is not None and (self.head is not None or view is not None):
+            # AeroPak: ship-style steering: the left stick turns the heading and tilts the nose; the camera
+            # (the right stick) only looks around and swings back behind you
+            if self.head is None:
+                self.head = flat(view, up) if flat(view, up) is not None else any_flat(up)
+                self.pitch = 0.0
+            self.head_known = True
+            yaw_, pitch_ = stick
+            a_ = yaw_ * STEER_YAW_RATE * dt
+            self.head = unit(self.head * math.cos(a_) + np.cross(self.head, up) * math.sin(a_))
+            self.pitch = max(-PITCH_LIMIT, min(PITCH_LIMIT, self.pitch + pitch_ * STEER_PITCH_RATE * dt))
+            head = flat(self.head, up)
+            self.head = head if head is not None else any_flat(up)
+            head, p = self.head, self.pitch
+            self.stick_was = True
+            return (head * math.cos(p) + up * math.sin(p), np.cross(head, up), up * math.cos(p) - head * math.sin(p))
+        if self.stick_was:
+            self.stick_was, self.head_known = False, False  # back on the camera: pick its heading up again
         if view is not None:
             d = float(np.clip(np.dot(view, up), -1.0, 1.0))
             s = math.sqrt(max(0.0, 1.0 - d * d))
@@ -1559,7 +1581,7 @@ def main():
     xrows = None
     xhold = None
     entry_pitch = -ENTRY_PITCH
-    center_on = False
+    center_on = (False, False)
     planet_pitch, space_cam = 0.0, (0.0, 0.0)
     entry_aim, fix_cam, next_fix = None, (0.0, 0.0), 0.0
     cam_angles_until, cam_pitch_in = 0.0, None
@@ -1969,10 +1991,10 @@ def main():
                 hk_ = bool(struct.unpack_from(_control.CTL_BEAT_FMT, CTRL.ctl, _control.CTL_BEAT_OFF)[1] & 4)
             except Exception:
                 hk_ = False
-            if alive_ and hk_:
-                pass
+            if alive_ and hk_ and not panel_q_:
+                pass  # F7: Suit Control's own hotkey shows it
             elif alive_:
-                raise_req += 1
+                raise_req += 1  # (the quick menu always brings it to the front)
             elif now - panel_launch_t > 3.0:
                 panel_launch_t = now
                 if _start_panel():
@@ -2179,9 +2201,12 @@ def main():
             gated=on and THROTTLE_MODE and not (space or cruise) and (reversing or fin_ < 0 or throttle <= SONIC_GATE),
             refused=on and now - boom.refused_t < SONIC_REFUSED_SHOW,
             **(dict(zip(("eta", "eta_dist"), arrival(v))) if on and space else {}))
-        if on != center_on and shoulder.ok():
-            center_on = on
-            lookcam.center_delay(pm, shoulder.base, FLY_CENTER_DELAY if on else CAM_CENTER_DELAY)
+        cwant_ = (on, bool(on and PAD.steering() and ROUTE.src == "pad"))
+        if cwant_ != center_on and shoulder.ok():
+            center_on = cwant_
+            # AeroPak: steering with the left stick, the camera swings back behind you like a ship's
+            lookcam.center_delay(pm, shoulder.base, (PAD_CENTER_DELAY if cwant_[1] else FLY_CENTER_DELAY) if on
+                                 else CAM_CENTER_DELAY)
             try:
                 pm.write_float(shoulder.base + SPACE_CAM_CENTER, FLY_CENTER_DELAY if on else SPACE_CAM_CENTER_SHIPPED)
             except Exception:
@@ -2839,7 +2864,12 @@ def main():
                         pass
             else:
                 look, true_view = view_dir()
-                fwd, right, cam_up = steer.update(dt, look, now, true_view)
+                pad_steer_ = PAD.steering() and ROUTE.src == "pad"
+                stk_ = PAD.steer_axes() if pad_steer_ else None
+                if stk_ is not None:
+                    sp_ = PAD.cfg.get("steer_speed", 1.0)
+                    stk_ = (stk_[0] * sp_, stk_[1] * sp_)
+                fwd, right, cam_up = steer.update(dt, look, now, true_view, stick=stk_)
             if right is not None and FLIP_STRAFE:
                 right = -right
             fw, st, cl = down("W") - down("S"), down("D") - down("A"), down(CLIMB) - down(DESCEND)
