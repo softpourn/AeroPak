@@ -38,16 +38,20 @@ SLIDERS = [
 OPTIONS = [
     ("hold_space", "Hold Space while flying (keeps the game in jetpack mode)"),
     ("infinite_fuel", "Infinite jetpack fuel while flying"),
-    ("invert_pitch", "Invert W/S pitch"),
+    ("invert_pitch", "Invert pitch (left stick / classic W-S)"),
     ("auto_land", "Land automatically when touching ground"),
+    ("show_hud", "Ship HUD while flying (play NMS in Borderless / windowed)"),
+    ("write_facing", "Turn the character with the flight (camera follows like a ship)"),
+    ("block_pad_actions", "Controller: game ignores the flight buttons while flying"),
 ]
 CONTROLS = {
-    "ship": """F8 / double-tap Space in the air: fly on/off (hover)
-Mouse: aim - the nose turns toward it like a ship   W / RT: throttle up (speed holds)
-S / LT: throttle down to a hover, then slow reverse   A / D: yaw (strafe at a hover)
-Shift / B / LB / L3: boost - keep holding to spool up to full speed   R / F: up / down
-C / Q: brake   W + C: drift, let go of C for a sonic boom   Caps Lock / R3: sonic boom
-Shift+End: quit the flight process""",
+    "ship": """CONTROLLER (like a ship): double-tap A in the air: fly on/off (hover)
+Left stick: steer the nose (pitch / yaw)   Right stick: free look   RT: throttle up (speed holds)
+LT: throttle down to a hover, then slow reverse   LB or L3: boost - keep holding to spool to full speed
+B: brake   RT + B: drift, let go of B for a sonic boom   Y / X: up / down   R3: sonic boom
+KEYBOARD + MOUSE: F8 / double-tap Space: fly on/off   Mouse: aim, the nose follows
+W / S: throttle   A / D: yaw (strafe at a hover)   Shift: boost   R / F: up / down
+C / Q: brake   W + C: drift into a sonic boom   Caps Lock: sonic boom   Shift+End: quit""",
     "classic": """F8 / double-tap Space in the air: fly on/off
 Mouse: steer   E / RT: cruise   Shift / B / LB: boost (keep holding with E to spool to full speed)
 W / S: pitch down / up   R / F: up / down   A / D: strafe at a hover

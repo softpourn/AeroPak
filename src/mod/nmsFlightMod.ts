@@ -1407,6 +1407,186 @@ class _Bridge:
             return False, False
         return t > 0.0 and abs(time.time() - t) < 1.5, bool(flying)
 
+    def pad_mask(self):
+        """Pad buttons the external flight uses (XInput bits, LT=0x10000, RT=0x20000)."""
+        if self.mm is None:
+            return 0
+        try:
+            return struct.unpack_from("<I", self.mm, 216)[0]
+        except Exception:
+            return 0
+
+
+class _SteamInputBlock:
+    """Fly Like Iron Man's Steam Input hook: NMS reads the controller through Steam Input, so while
+    the Suit flies we swallow the game actions on the buttons it uses (RT would fire, A would jump,
+    B would swap...). Patches one slot of ISteamInput's vtable (GetDigitalActionData) - Steam's API,
+    not a game address, so game updates don't break it. Only acts in the on-foot action set."""
+    DIGITAL_DATA = 17
+    FN = dict(get_ctrls=6, set_handle=9, cur_set=11, layers=15, digital=16)
+    NATIVE = {
+        0x1000: ("jump", "interactsecondary"),
+        0x2000: ("swap_secondary", "back"),
+        0x4000: ("interact", "placemarker", "tagmarker", "reload"),
+        0x8000: ("swap_weapon",),
+        0x0100: ("alt_fire", "alt_down"),
+        0x0200: ("melee", "alt_up"),
+        0x0040: ("scan",),
+        0x0080: ("zoom", "deconstruct", "Run"),
+        0x10000: ("analysis",),
+        0x20000: ("fire", "terrain_edit", "binoc_scan"),
+    }
+
+    def __init__(self):
+        self.d = None
+        self.gave_up = os.name != "nt"
+        self.want = False
+        self.blocked = frozenset()
+        self.held = set()
+        self.used = None
+        self.n_block = 0
+        self.next_t = 0.0
+        self.ctx = (0.0, None, False)
+        self.err = False
+
+    @staticmethod
+    def _fn(vt, i, restype, *args):
+        return ctypes.CFUNCTYPE(restype, ctypes.c_void_p, *args)(ctypes.c_uint64.from_address(vt + 8 * i).value)
+
+    def _protect_write(self, slot, value):
+        k32 = ctypes.windll.kernel32
+        k32.VirtualProtect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
+        k32.VirtualProtect.restype = ctypes.c_bool
+        old = ctypes.c_uint32()
+        if not k32.VirtualProtect(ctypes.c_void_p(slot), 8, 0x04, ctypes.byref(old)):
+            return False
+        ctypes.c_uint64.from_address(slot).value = value
+        k32.VirtualProtect(ctypes.c_void_p(slot), 8, old.value, ctypes.byref(ctypes.c_uint32()))
+        return True
+
+    def _install(self):
+        k32 = ctypes.windll.kernel32
+        sa = ctypes.WinDLL("steam_api64.dll")
+        sa.SteamAPI_GetHSteamUser.restype = ctypes.c_int32
+        sa.SteamInternal_FindOrCreateUserInterface.restype = ctypes.c_void_p
+        sa.SteamInternal_FindOrCreateUserInterface.argtypes = [ctypes.c_int32, ctypes.c_char_p]
+        it = sa.SteamInternal_FindOrCreateUserInterface(sa.SteamAPI_GetHSteamUser(), b"SteamInput006")
+        if not it:
+            print("[AeroSkim] controller: Steam Input not available - pad game actions are not hidden while flying")
+            return None
+        vt = ctypes.c_uint64.from_address(it).value
+        slot = vt + 8 * self.DIGITAL_DATA
+        orig = ctypes.c_uint64.from_address(slot).value
+        k32.GetModuleHandleW.restype = ctypes.c_void_p
+        k32.GetModuleHandleExW.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        k32.GetModuleHandleExW.restype = ctypes.c_bool
+        sc = k32.GetModuleHandleW("steamclient64.dll")
+        hmod = ctypes.c_void_p()
+        if not sc or not k32.GetModuleHandleExW(6, ctypes.c_void_p(orig), ctypes.byref(hmod)) or hmod.value != sc:
+            print("[AeroSkim] controller: Steam Input table not as expected - pad game actions are not hidden")
+            return None
+        d = dict(it=it, slot=slot, orig=orig, laybuf=(ctypes.c_uint64 * 16)())
+        d["get_ctrls"] = self._fn(vt, self.FN["get_ctrls"], ctypes.c_int, ctypes.c_void_p)
+        d["set_handle"] = self._fn(vt, self.FN["set_handle"], ctypes.c_uint64, ctypes.c_char_p)
+        d["cur_set"] = self._fn(vt, self.FN["cur_set"], ctypes.c_uint64, ctypes.c_uint64)
+        d["layers"] = self._fn(vt, self.FN["layers"], ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p)
+        d["digital"] = self._fn(vt, self.FN["digital"], ctypes.c_uint64, ctypes.c_char_p)
+        proto = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64)
+        d["orig_fn"] = proto(orig)
+        d["onfoot"] = d["set_handle"](it, b"OnFootControls")
+        if not d["onfoot"] or not d["digital"](it, b"melee"):
+            print("[AeroSkim] controller: Steam Input doesn't know the on-foot actions - pad game actions are not hidden")
+            return None
+        ctrls = (ctypes.c_uint64 * 16)()
+        if d["get_ctrls"](it, ctypes.addressof(ctrls)) <= 0:
+            return False  # no controller yet: try again later
+        buf = (ctypes.c_ubyte * 8)(0xAA, 0xAA, 0xAA, 0xAA)
+        r = d["orig_fn"](it, ctypes.addressof(buf), ctrls[0], d["digital"](it, b"melee"))
+        if r != ctypes.addressof(buf) or buf[0] > 1 or buf[1] > 1:
+            print(f"[AeroSkim] controller: GetDigitalActionData not as expected ({buf[0]}, {buf[1]}) - not hooking")
+            return None
+
+        def thunk(this, ret, ctrl, act, _self=self, _d=d):
+            r_ = _d["orig_fn"](this, ret, ctrl, act)
+            if ret:
+                try:
+                    _self._logic(_d, ctrl, act, ret)
+                except Exception:
+                    pass
+            return r_
+
+        d["cb"] = proto(thunk)
+        d["cb_addr"] = ctypes.cast(d["cb"], ctypes.c_void_p).value
+        if not self._protect_write(slot, d["cb_addr"]):
+            return None
+        import atexit
+        atexit.register(lambda: self._protect_write(slot, orig))
+        print("[AeroSkim] controller: pad game actions will be hidden while the Suit flies (Steam Input)")
+        return d
+
+    def _on_foot(self, d, ctrl):
+        t_, c_, ok_ = self.ctx
+        now = time.perf_counter()
+        if c_ == ctrl and now - t_ < 0.05:
+            return ok_
+        try:
+            ok_ = (d["cur_set"](d["it"], ctrl) == d["onfoot"]
+                   and d["layers"](d["it"], ctrl, ctypes.addressof(d["laybuf"])) == 0)
+        except Exception:
+            ok_ = False
+        self.ctx = (now, ctrl, ok_)
+        return ok_
+
+    def _logic(self, d, ctrl, act, ret):
+        if act not in self.blocked and act not in self.held:
+            return
+        st = ctypes.c_ubyte.from_address(ret)
+        if act in self.blocked and self.want and self._on_foot(d, ctrl):
+            if st.value:
+                if act not in self.held:
+                    self.n_block += 1
+                self.held.add(act)
+                st.value = 0
+        elif act in self.held:
+            # Keep a press that started while flying swallowed until the button is let go.
+            if st.value:
+                st.value = 0
+            else:
+                self.held.discard(act)
+
+    def update(self, now, want, used):
+        self.want = bool(want and used)
+        if now < self.next_t or self.gave_up:
+            return
+        self.next_t = now + 0.25
+        try:
+            if self.d is None:
+                if not self.want:
+                    return
+                d = self._install()
+                if d is None:
+                    self.gave_up = True
+                if not d:
+                    return
+                self.d = d
+            d = self.d
+            if ctypes.c_uint64.from_address(d["slot"]).value != d["cb_addr"]:
+                self._protect_write(d["slot"], d["cb_addr"])
+            if used != self.used:
+                names = [nm for bit, acts in self.NATIVE.items() if used & bit for nm in acts]
+                hs = set()
+                for nm in names:
+                    hnd = d["digital"](d["it"], nm.encode())
+                    if hnd:
+                        hs.add(hnd)
+                self.blocked, self.used = frozenset(hs), used
+                if used:
+                    print(f"[AeroSkim] controller: while flying the game ignores: {', '.join(names)}")
+        except Exception as exc:
+            if not self.err:
+                self.err = True
+                print(f"[AeroSkim] controller: hiding pad game actions failed ({exc})")
+
 
 class _SpaceHold:
     """Holds Space with a synthetic scancode key-down while flying (as Fly Like Iron Man does) so
@@ -1602,6 +1782,7 @@ class AeroSkimFlightMod(Mod):
         self._space_hold = _SpaceHold()
         self._hold_tap_t = 0.0
         self._bridge = _Bridge()
+        self._si_block = _SteamInputBlock()
         self._ext_alive = False
         self._prev_f8 = False
         self._prev_f7 = False
@@ -2498,6 +2679,7 @@ class AeroSkimFlightMod(Mod):
         self._bridge.publish(player_ptr, vel_ptr, self._comp_ptr, char_state, flags,
                              planet_up_now, c_fwd, c_right, c_up, pos_now)
         ext_alive, _ext_flying = self._bridge.external()
+        self._si_block.update(now, ext_alive and _ext_flying, self._bridge.pad_mask() if ext_alive else 0)
         if ext_alive != self._ext_alive:
             self._ext_alive = ext_alive
             print(f"[AeroSkim] External Suit flight {'connected: in-game flight stands down' if ext_alive else 'disconnected'}")
@@ -3926,6 +4108,9 @@ export function generateSuitDefaultsJson(
         pitch_angle_deg: 30,
         sonic_kick: 40,
         auto_land: true,
+        write_facing: true,
+        show_hud: true,
+        block_pad_actions: true,
       },
     },
     null,
@@ -4007,9 +4192,10 @@ rem Set AEROSKIM_NO_SUIT=1 to fly with the in-game runtime only.
 set "SUIT=%AEROSKIM_HOME%AeroSkimSuit"
 if defined AEROSKIM_NO_SUIT goto :launch_game
 if not exist "%SUIT%\\aeroskim_flight.py" goto :launch_game
-echo [INFO] Starting AeroSkim Suit: flight process + Suit Control window
+echo [INFO] Starting AeroSkim Suit: flight process + Suit Control window + flight HUD
 start "AeroSkim Suit - flight" /min %PYEXE% -u "%SUIT%\\aeroskim_flight.py"
 start "AeroSkim Suit Control" /min %PYEXE% "%SUIT%\\aeroskim_suit.py"
+if exist "%SUIT%\\aeroskim_hud.py" start "AeroSkim HUD" /min %PYEXE% "%SUIT%\\aeroskim_hud.py"
 :launch_game
 echo [INFO] First run: when asked for the mod directory, choose %APPDATA%\\pymhf\\Mods
 %PYEXE% -m pymhf run nmspy

@@ -27,6 +27,11 @@ BRIDGE_TAG, BRIDGE_SIZE = "AeroSkimBridge_v1", 256
 HEAD = struct.Struct("<4sIQdQQQii3f3f3f3f3f")
 EXT = struct.Struct("<diiff")
 EXT_OFF = 192
+# Flight -> game mod + HUD: pad buttons the game must ignore while flying, and HUD readouts.
+HUDB = struct.Struct("<Iiffff")  # pad_mask, mode, throttle, target_speed, spool, pitch_deg
+HUDB_OFF = 216
+MODES = ("HOVER", "CRUISE", "BOOST", "FULL BOOST", "DRIFT", "BRAKE", "REVERSE")
+FACING_OFF = 0x3480  # NMS.py cGcPlayer.mFacingDir
 
 GROUND_STATES = {0, 2, 7}
 SPACE_STATE = 16
@@ -43,7 +48,8 @@ FALLBACK_SETTINGS = {
     },
     "options": {"hold_space": True, "infinite_fuel": True, "invert_pitch": False, "double_tap_window": 0.35,
                 "pitch_angle_deg": 30, "sonic_kick": 40, "auto_land": True, "control_scheme": "ship",
-                "ship_turn_rate": 110, "ship_yaw_rate": 70, "throttle_up_time": 2.0, "throttle_down_time": 1.2},
+                "ship_turn_rate": 110, "ship_yaw_rate": 70, "throttle_up_time": 2.0, "throttle_down_time": 1.2,
+                "write_facing": True, "show_hud": True, "block_pad_actions": True},
 }
 
 _log_f = None
@@ -125,16 +131,75 @@ for _dll in ("xinput1_4", "xinput1_3", "xinput9_1_0"):
         continue
 
 
-def pad():
-    if _xinput is None:
-        return None
-    st = _XState()
-    try:
-        if _xinput.XInputGetState(0, ctypes.byref(st)) != 0:
-            return None
-    except Exception:
-        return None
-    return st
+BTN = dict(UP=0x0001, DOWN=0x0002, LEFT=0x0004, RIGHT=0x0008, START=0x0010, BACK=0x0020, LS=0x0040, RS=0x0080,
+           LB=0x0100, RB=0x0200, A=0x1000, B=0x2000, X=0x4000, Y=0x8000)
+TRIGGER_BITS = dict(LT=0x10000, RT=0x20000)
+DEAD_L, DEAD_R, DEAD_T = 0.24, 0.27, 0.12
+
+
+def _stick(x, y, dead):
+    x, y = x / 32767.0, y / 32767.0
+    m = math.hypot(x, y)
+    if m <= dead:
+        return 0.0, 0.0
+    k = min(1.0, (m - dead) / (1.0 - dead)) / m
+    return max(-1.0, min(1.0, x * k)), max(-1.0, min(1.0, y * k))
+
+
+def _trig(v):
+    v = v / 255.0
+    return 0.0 if v <= DEAD_T else min(1.0, (v - DEAD_T) / (1.0 - DEAD_T))
+
+
+class Pad:
+    """Any XInput pad in any of the 4 slots (Fly Like Iron Man's xpad approach), with dead zones."""
+
+    def __init__(self):
+        self.connected = set()
+        self.next_scan = 0.0
+        self.buttons = 0
+        self.lx = self.ly = self.rx = self.ry = self.lt = self.rt = 0.0
+
+    def poll(self, now):
+        buttons, l, r, lt, rt = 0, (0.0, 0.0), (0.0, 0.0), 0.0, 0.0
+        scan = now >= self.next_scan
+        if scan:
+            self.next_scan = now + 1.0
+        for i in range(4):
+            if _xinput is None or (not scan and i not in self.connected):
+                continue
+            st = _XState()
+            try:
+                ok = _xinput.XInputGetState(i, ctypes.byref(st)) == 0
+            except Exception:
+                ok = False
+            if not ok:
+                if i in self.connected:
+                    self.connected.discard(i)
+                    log(f"controller {i + 1} disconnected")
+                continue
+            if i not in self.connected:
+                self.connected.add(i)
+                log(f"controller {i + 1} connected")
+            buttons |= st.wButtons
+            sl, sr = _stick(st.sThumbLX, st.sThumbLY, DEAD_L), _stick(st.sThumbRX, st.sThumbRY, DEAD_R)
+            if math.hypot(*sl) > math.hypot(*l):
+                l = sl
+            if math.hypot(*sr) > math.hypot(*r):
+                r = sr
+            lt, rt = max(lt, _trig(st.bLeftTrigger)), max(rt, _trig(st.bRightTrigger))
+        self.buttons = buttons
+        (self.lx, self.ly), (self.rx, self.ry), self.lt, self.rt = l, r, lt, rt
+        return self
+
+    def down(self, name):
+        return bool(self.buttons & BTN[name])
+
+
+PAD = Pad()
+# Pad buttons the flight uses; the in-game mod hides these game actions (Steam Input) while flying.
+PAD_FLIGHT_MASK = (BTN["A"] | BTN["B"] | BTN["X"] | BTN["Y"] | BTN["LB"] | BTN["LS"] | BTN["RS"]
+                   | TRIGGER_BITS["LT"] | TRIGGER_BITS["RT"])
 
 
 class _KI(ctypes.Structure):
@@ -227,8 +292,9 @@ class Game:
         d["up"], d["fwd"], d["right"], d["cam_up"], d["pos"] = f[0:3], f[3:6], f[6:9], f[9:12], f[12:15]
         return d
 
-    def beat(self, flying, preset_idx, speed):
+    def beat(self, flying, preset_idx, speed, hud=(0, 0, 0.0, 0.0, 0.0, 0.0)):
         EXT.pack_into(self.mm, EXT_OFF, time.time(), 1 if flying else 0, preset_idx, float(speed), 0.0)
+        HUDB.pack_into(self.mm, HUDB_OFF, *hud)
 
     def read_vec(self, addr):
         return struct.unpack("<3f", self.pm.read_bytes(addr, 12))
@@ -274,6 +340,17 @@ class Flight:
         self.cam_prev = None
         self.aim = None
         self.aim_jump_t = 0.0
+        self.pad_mode = False
+        self.r_ax = (1.0, 0.0, 0.0)
+        self.facing_ok = None
+        self.mode = 0
+        self.target = 0.0
+        self.spool = 0.0
+        self.pitch_deg = 0.0
+
+    def hud(self):
+        mask = PAD_FLIGHT_MASK if (self.flying and self.opt("block_pad_actions")) else 0
+        return (mask, self.mode if self.flying else 0, self.throttle, self.target, self.spool, self.pitch_deg)
 
     # -- settings
     def preset(self):
@@ -324,6 +401,7 @@ class Flight:
             self.v = add(self.v, mul(up, 6.0))
         self.throttle, self.yaw_off, self.boost_since = 0.0, 0.0, 0.0
         self.aim, self.aim_jump_t = None, 0.0
+        self.mode, self.target, self.spool = 0, 0.0, 0.0
         cam = unit(h["fwd"]) if h["flags"] & 16 else ()
         self.hdg = cam if cam else (unit(self.v) if length(self.v) > 1.0 else self.fwd)
         if self.opt("hold_space"):
@@ -352,10 +430,12 @@ class Flight:
             vel_now = self.g.read_vec(h["vel"])
         except Exception:
             return
-        p = pad() if focused else None
-        lt = (p.bLeftTrigger if p else 0) > 128
-        rt = (p.bRightTrigger if p else 0) > 128
-        btn = p.wButtons if p else 0
+        p = PAD.poll(now)
+        if not focused or not PAD.connected:
+            p = None
+        lt = (p.lt if p else 0.0) > 0.5
+        rt = (p.rt if p else 0.0) > 0.5
+        btn = p.buttons if p else 0
         space = focused and (key("SPACE") or bool(btn & 0x1000))
         f8 = focused and key("F8")
         air = self.airborne(h, now, vel_now)
@@ -419,16 +499,16 @@ class Flight:
         in_space = bool(h["flags"] & 1) and h["state"] == SPACE_STATE
 
         climb = (1.0 if key("R") else 0.0) - (1.0 if key("F") else 0.0)
-        if p and btn & 0x2000:
+        if btn & BTN["X"]:
             climb = -1.0
-        if p and btn & 0x4000:
+        if btn & BTN["Y"]:
             climb = 1.0
         if self.opt("control_scheme") == "ship":
             v, direction, cruise = self.ship_step(h, now, dt, p, btn, up, right, in_space, pr, climb)
         else:
             v, direction, cruise = self.classic_step(now, dt, p, btn, lt, rt, up, right, cam_up, in_space, pr, climb)
 
-        caps = key("CAPS") or bool(btn & 0x0080)
+        caps = key("CAPS") or bool(btn & BTN["RS"])
         if caps and not self.prev_caps:
             v = add(v, mul(direction, max(self.opt("sonic_kick"), 0.5 * pr["cruise_speed"])))
             log("SONIC BOOM (manual)")
@@ -449,6 +529,7 @@ class Flight:
             self.g.write_vec(h["vel"], v)
         except Exception:
             pass
+        self.write_facing(h, direction)
 
         if self.opt("infinite_fuel") and h["player"]:
             try:
@@ -480,10 +561,10 @@ class Flight:
             pitch = -pitch
         strafe = (1.0 if key("D") else 0.0) - (1.0 if key("A") else 0.0)
         if p:
-            if abs(p.sThumbLX) > 8000:
-                strafe = max(-1.0, min(1.0, p.sThumbLX / 32767.0))
-            if abs(p.sThumbLY) > 8000:
-                pitch = max(-1.0, min(1.0, p.sThumbLY / 32767.0))
+            if p.lx:
+                strafe = p.lx
+            if p.ly:
+                pitch = p.ly
 
         # S = nose up, W = nose down; tilt toward camera up so it doesn't depend on axis handedness.
         a = math.radians(self.opt("pitch_angle_deg")) * pitch
@@ -537,19 +618,45 @@ class Flight:
 
         return v, direction, cruise
 
+    def write_facing(self, h, direction):
+        """Turn the character with the flight direction (as the in-game mod's facing write did) so
+        the game's own camera swings in behind you like a ship's chase camera."""
+        if not self.opt("write_facing") or not h["player"] or length(direction) < 0.5:
+            return
+        addr = h["player"] + FACING_OFF
+        try:
+            if self.facing_ok is None:
+                cur = self.g.read_vec(addr)
+                self.facing_ok = all(math.isfinite(c) for c in cur) and 0.95 <= length(cur) <= 1.05
+                log(f"facing write {'ON' if self.facing_ok else 'OFF (unexpected value there)'}")
+            if self.facing_ok:
+                up = unit(h["up"], (0.0, 1.0, 0.0))
+                flat = sub(direction, mul(up, dot(direction, up)))
+                if length(flat) > 0.15:  # near straight up/down: keep the last facing
+                    self.g.write_vec(addr, unit(flat))
+        except Exception:
+            self.facing_ok = False
+
     def ship_step(self, h, now, dt, p, btn, up, right, in_space, pr, climb):
-        """NMS ship-style: W/RT throttle up and the speed holds, S/LT throttle down to a hover (then
-        slow reverse), the nose turns toward where you aim at a ship's turn rate, A/D yaw (strafe
-        at a hover), C brake, Shift boost (keep holding to spool up), W+C drift into a sonic boom."""
-        rt_v = (p.bRightTrigger / 255.0) if p else 0.0
-        lt_v = (p.bLeftTrigger / 255.0) if p else 0.0
-        up_in = 1.0 if key("W") else (rt_v if rt_v > 0.1 else 0.0)
-        down_in = 1.0 if key("S") else (lt_v if lt_v > 0.1 else 0.0)
-        hard_brake = key("C") or key("Q")
-        boost = key("SHIFT") or key("B") or bool(btn & 0x0040) or bool(btn & 0x0100)
+        """NMS ship-style flight.
+        Controller (like a ship): left stick steers the nose (pitch / yaw), RT throttle up, LT throttle
+        down to a hover then slow reverse (speed holds when you let go), LB or L3 boost (keep holding
+        to spool up to full speed), B brake, RT + B drift into a sonic boom, Y / X up / down, R3 boom.
+        Keyboard + mouse: the nose turns toward where you aim the camera; W/S throttle, A/D yaw."""
+        rt_v = p.rt if p else 0.0
+        lt_v = p.lt if p else 0.0
+        kb = key("W") or key("S") or key("A") or key("D")
+        if kb:
+            self.pad_mode = False
+        elif p and (p.lx or p.ly or rt_v or lt_v):
+            if not self.pad_mode:
+                log("controller steering (left stick flies the nose)")
+            self.pad_mode = True
+        up_in = 1.0 if key("W") else rt_v
+        down_in = 1.0 if key("S") else lt_v
+        hard_brake = key("C") or key("Q") or bool(btn & BTN["B"])
+        boost = key("SHIFT") or bool(btn & (BTN["LB"] | BTN["LS"]))
         yaw_in = (1.0 if key("D") else 0.0) - (1.0 if key("A") else 0.0)
-        if p and abs(p.sThumbLX) > 8000:
-            yaw_in = max(-1.0, min(1.0, p.sThumbLX / 32767.0))
         drifting = hard_brake and up_in > 0.0
 
         self.throttle += (up_in / max(0.2, self.opt("throttle_up_time"))
@@ -559,32 +666,52 @@ class Flight:
         self.throttle = max(-0.2, min(1.0, self.throttle))
         cruise = self.throttle > 0.05 or boost
 
-        # Steering: the nose chases where you aim (the camera) at a limited, speed-dependent rate.
-        cam = unit(h["fwd"]) if h["flags"] & 16 else ()
-        if cam:
-            # At extreme speed the chase camera can fall behind and end up facing back at you; a
-            # >60 degree aim jump inside one tick isn't a mouse move, so hold the old aim through it.
-            if self.aim is not None and dot(cam, self.aim) < 0.5:
-                if not self.aim_jump_t:
-                    self.aim_jump_t = now
-                    log("camera flipped: holding heading")
-                if now - self.aim_jump_t < 1.0:
-                    cam = self.aim
+        spd = length(self.v)
+        rate = math.radians(self.opt("ship_turn_rate")) * max(0.35, 1.0 - spd / max(1.0, pr["space_speed"] * 1.2))
+        if self.pad_mode:
+            # Stick flies the nose directly; the camera (right stick) is free look and follows behind.
+            pitch_in = -p.ly if p else 0.0
+            if self.opt("invert_pitch"):
+                pitch_in = -pitch_in
+            yaw_pad = p.lx if p else 0.0
+            self.r_ax = unit(cross(self.hdg, up), self.r_ax)
+            if yaw_pad:
+                # rotate(v, up, +a) swings v toward cross(up, v); pick the sign that turns toward
+                # the camera's right so it holds in either axis handedness.
+                side = 1.0 if dot(cross(up, self.hdg), right) >= 0.0 else -1.0
+                self.hdg = unit(rotate(self.hdg, up, yaw_pad * side * rate * dt), self.hdg)
+            if pitch_in:
+                # About cross(hdg, up) a positive angle lifts the nose toward up.
+                nh = unit(rotate(self.hdg, self.r_ax, pitch_in * rate * dt), self.hdg)
+                if abs(dot(nh, up)) < 0.985:  # stop just short of straight up/down so yaw stays defined
+                    self.hdg = nh
+            self.aim, self.cam_prev, self.yaw_off = None, None, 0.0
+        else:
+            # Steering: the nose chases where you aim (the camera) at a limited, speed-dependent rate.
+            cam = unit(h["fwd"]) if h["flags"] & 16 else ()
+            if cam:
+                # At extreme speed the chase camera can fall behind and end up facing back at you; a
+                # >60 degree aim jump inside one tick isn't a mouse move, so hold the old aim through it.
+                if self.aim is not None and dot(cam, self.aim) < 0.5:
+                    if not self.aim_jump_t:
+                        self.aim_jump_t = now
+                        log("camera flipped: holding heading")
+                    if now - self.aim_jump_t < 1.0:
+                        cam = self.aim
+                    else:
+                        self.aim_jump_t = 0.0
                 else:
                     self.aim_jump_t = 0.0
-            else:
-                self.aim_jump_t = 0.0
-            self.aim = cam
-            if self.cam_prev is not None and dot(cam, self.cam_prev) < math.cos(math.radians(0.3)):
-                self.yaw_off *= math.exp(-4.0 * dt)  # aiming with the mouse takes over from A/D yaw
-            self.cam_prev = cam
-        spd = length(self.v)
-        if yaw_in and self.throttle > 0.05:
-            side = 1.0 if dot(cross(up, self.hdg), right) >= 0.0 else -1.0
-            self.yaw_off += yaw_in * side * math.radians(self.opt("ship_yaw_rate")) * dt
-        aim = rotate(cam, up, self.yaw_off) if cam else self.hdg
-        rate = math.radians(self.opt("ship_turn_rate")) * max(0.35, 1.0 - spd / max(1.0, pr["space_speed"] * 1.2))
-        self.hdg = slerp_dir(self.hdg, unit(aim, self.hdg), rate * dt, up)
+                self.aim = cam
+                if self.cam_prev is not None and dot(cam, self.cam_prev) < math.cos(math.radians(0.3)):
+                    self.yaw_off *= math.exp(-4.0 * dt)  # aiming with the mouse takes over from A/D yaw
+                self.cam_prev = cam
+            if yaw_in and self.throttle > 0.05:
+                side = 1.0 if dot(cross(up, self.hdg), right) >= 0.0 else -1.0
+                self.yaw_off += yaw_in * side * math.radians(self.opt("ship_yaw_rate")) * dt
+            aim = rotate(cam, up, self.yaw_off) if cam else self.hdg
+            self.hdg = slerp_dir(self.hdg, unit(aim, self.hdg), rate * dt, up)
+        self.pitch_deg = math.degrees(math.asin(max(-1.0, min(1.0, dot(self.hdg, up)))))
 
         # Target speed from the throttle; boost overrides it and spools toward full speed.
         if boost and self.throttle >= 0.0:
@@ -593,9 +720,17 @@ class Flight:
             spool = 1.0 if in_space else max(0.0, (now - self.boost_since - 1.5) / max(0.5, pr["space_spool_time"]))
             spool = min(1.0, spool)
             target = pr["boost_speed"] + (pr["space_speed"] - pr["boost_speed"]) * spool * spool
+            self.spool, self.mode = spool, (3 if spool >= 0.999 else 2)
         else:
             self.boost_since = 0.0
             target = self.throttle * pr["cruise_speed"]
+            self.spool = 0.0
+            self.mode = 6 if self.throttle < -0.02 else (1 if self.throttle > 0.05 else 0)
+        if drifting:
+            self.mode = 4
+        elif hard_brake:
+            self.mode = 5
+        self.target = target
 
         v = self.v
         along = dot(v, self.hdg)
@@ -667,7 +802,7 @@ def main():
             continue
         h = game.head()
         live = h is not None and abs(time.time() - h["t"]) < 0.5 and h["vel"] and h["player"]
-        game.beat(flight.flying, flight.preset_idx(), length(flight.v))
+        game.beat(flight.flying, flight.preset_idx(), length(flight.v), flight.hud())
         if not live:
             if waiting_logged != "mod":
                 waiting_logged = "mod"
