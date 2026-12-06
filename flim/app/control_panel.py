@@ -55,10 +55,10 @@ except Exception:
     panel_pages = None
     PAGES_ERR = traceback.format_exc(limit=6)
     log("panel_pages didn't load:\n" + PAGES_ERR)
-PAGES = ("HOME", "FLIGHT", "POWERS", "SOUND", "VISUALS", "CONTROLS", "ABOUT")
-RAIL_ACCENT = {"HOME": None, "FLIGHT": "throttle", "POWERS": ["burner", "sonic", "cruise"], "SOUND": None,
+PAGES = ("HOME", "FLIGHT", "PROFILES", "POWERS", "SOUND", "VISUALS", "CONTROLS", "ABOUT")
+RAIL_ACCENT = {"HOME": None, "FLIGHT": "throttle", "PROFILES": "throttle", "POWERS": ["burner", "sonic", "cruise"], "SOUND": None,
                "VISUALS": "amber", "CONTROLS": None, "ABOUT": None}
-SETTINGS_PAGES = ("FLIGHT", "POWERS", "SOUND", "VISUALS", "CONTROLS")
+SETTINGS_PAGES = ("FLIGHT", "PROFILES", "POWERS", "SOUND", "VISUALS", "CONTROLS")
 MS_PER_LEVEL = 10.0 / 18.0 / 0.20
 SAVE_DEBOUNCE_MS = 300
 ACK_WAIT, ACK_WAIT_FOCUS = 3.0, 25.0
@@ -1995,7 +1995,7 @@ class App:
     PREVIEWS = (("home", "HOME", "online"), ("home_flying", "HOME", "flying"), ("home_nogame", "HOME", "nogame"),
                 ("home_offline", "HOME", "offline"), ("home_starting", "HOME", "starting"),
                 ("home_stuck", "HOME", "stuck"),
-                ("flight", "FLIGHT", "online"), ("powers", "POWERS", "online"), ("sound", "SOUND", "online"),
+                ("flight", "FLIGHT", "online"), ("profiles", "PROFILES", "online"), ("powers", "POWERS", "online"), ("sound", "SOUND", "online"),
                 ("visuals", "VISUALS", "online"), ("controls", "CONTROLS", "online"), ("about", "ABOUT", "online"),
                 ("home_end", "HOME", "online"), ("about_end", "ABOUT", "online"))
     def run_previews(self, which, out):

@@ -76,6 +76,10 @@ CARDS = [
     Card("POWERS", "burner", "afterburner", ACC_BURN, 0, None),
     Card("POWERS", "sonic", "sonic boom", ACC_SONIC, 3, _info_boom),
     Card("POWERS", "cruise", "interplanetary", ACC_CRUISE, 3, _info_cruise),
+    Card("PROFILES", "auto", "flight profiles", ACC_WHITE, 0, None),
+    Card("PROFILES", "planet", "on a planet", ACC_FLIGHT, 0, None),
+    Card("PROFILES", "space", "in space", ACC_CRUISE, 0, None),
+    Card("PROFILES", "water", "under water", ACC_FLIGHT, 0, None),
     Card("SOUND", "master", "master", ACC_WHITE, 0, None),
     Card("SOUND", "suit", "suit sounds", ACC_WHITE, 0, None),
     Card("SOUND", "ip", "interplanetary cruise", ACC_CRUISE, 3, None),
@@ -145,6 +149,24 @@ ROWS = [
     Row("POWERS", "cruise", "cruise", "tier_fill_time", "Tier fill time",
         "Seconds of holding Caps Lock to fill tiers 2 and 3 (one press fills the first, in step with the charge-up).",
         "slider", (0.5, 3.0, 0.1), _secs()),
+    Row("PROFILES", "auto", "profiles", "auto", "Switch by place",
+        "On: the suit uses the profile below for where you are, switching by itself as you leave a planet, "
+        "reach space or dive into water. Off: FLIGHT's top speed and POWERS' thrust everywhere.",
+        "toggle", None, None),
+    *[r for env, where in (("planet", "on a planet"), ("space", "in space"), ("water", "under water")) for r in (
+        Row("PROFILES", env, env, "default_speed", "Default speed",
+            f"The speed the throttle settles to as you arrive {where}.", "slider", (1, 200, 1), _speed),
+        Row("PROFILES", env, env, "top_speed", "Top speed",
+            f"Full throttle {where}." + (" Much above 19 the game's water drag can stutter." if env == "water"
+                                          else ""), "slider", (5, 60 if env == "water" else 400, 1), _speed),
+        Row("PROFILES", env, env, "boost", "Boost",
+            "Top speed times this while boost is held" + (" (holding it longer charges the warp: "
+                                                          "POWERS > interplanetary)." if env == "space" else "."),
+            "slider", (1.0, 5.0, 0.1), _times()),
+        Row("PROFILES", env, env, "acceleration", "Acceleration",
+            lambda V, w=where: f"Seconds holding {K(V, 'forward')} takes from a hover to full throttle {w}.",
+            "slider", (0.3, 8.0, 0.1), _secs()),
+    )],
     Row("SOUND", "master", "sound", "sound_volume", "Master volume",
         "Every mod sound. It changes when you let go of the slider.", "slider", (0, 1000, 50), _pct(0.1)),
     Row("SOUND", "master", "sound", "cues", "Status beeps",
@@ -174,6 +196,10 @@ ROWS = [
         "How far the camera pulls back and how much the view widens.", "slider", (0.0, 1.5, 0.05), _pct()),
     Row("VISUALS", "camera", "camera", "camera_kicks", "Camera kicks",
         "A short camera jolt as the afterburner lights and as booms fire.", "toggle", None, None),
+    Row("VISUALS", "camera", "effects", "pose", "Look",
+        "JETPACK: you fly like the game's own jetpack, with its glow and no flame trail. IRON MAN: the hands-out "
+        "hover, palms tilting back as the throttle opens, and backpack flames on the afterburner.",
+        "choice", (("jetpack", "jetpack"), ("ironman", "iron man")), None),
     Row("VISUALS", "warp", "effects", "warp_effects", "Warp effects",
         "The cruise's streaks and tunnel glow.", "toggle", None, None),
     Row("VISUALS", "warp", "effects", "warp_blur", "Warp blur",
@@ -210,11 +236,13 @@ ROWS = [
     Row("CONTROLS", "pad", "pad", "rumble_strength", "Rumble strength", "How strong the rumbles are.",
         "slider", (0.0, 0.95, 0.05), _pct()),
 ]
-PAGE_ORDER = ("FLIGHT", "POWERS", "SOUND", "VISUALS", "CONTROLS")
-RAIL_ACCENT = {"FLIGHT": "throttle", "POWERS": ["burner", "sonic", "cruise"], "SOUND": None, "VISUALS": "amber",
+PAGE_ORDER = ("FLIGHT", "PROFILES", "POWERS", "SOUND", "VISUALS", "CONTROLS")
+RAIL_ACCENT = {"FLIGHT": "throttle", "PROFILES": "throttle", "POWERS": ["burner", "sonic", "cruise"], "SOUND": None, "VISUALS": "amber",
                "CONTROLS": None}
 INTRO = {
     "FLIGHT": "How he flies. Changes apply at once while the suit runs, even in mid-air.",
+    "PROFILES": "Speeds for each place: the suit switches profile by itself as you go from planet to space "
+                "to water.",
     "POWERS": "The afterburner, the sonic boom and the interplanetary cruise.",
     "SOUND": "PLAY tries a sound here, at your volume, with or without the game.",
     "VISUALS": "The HUD and the camera's speed effects.",
@@ -226,6 +254,10 @@ NEEDS = {
     ("camera", "motion_blur"): [_FX_ON], ("camera", "effects_strength"): [_FX_ON], ("camera", "camera_kicks"): [_FX_ON],
     ("effects", "warp_blur"): [(("effects", "warp_effects"), True, "Warp effects are off")],
     ("hud", "space_map"): [(("hud", "hud"), True, "The HUD is off")],
+    **{(env, k): [(("profiles", "auto"), True, "Flight profiles are off")]
+       for env in ("planet", "space", "water") for k in ("default_speed", "top_speed", "boost", "acceleration")},
+    **{k: [(("profiles", "auto"), False, "Set per place on PROFILES")]
+       for k in (("flight", "max_speed"), ("flight", "afterburner_power"), ("flight", "throttle_up_time"))},
     ("sound", "hum_volume"): [(("sound", "interplanetary"), True, "The interplanetary sounds are off")],
     ("pad", "stick_deadzone"): [_PAD_ON], ("pad", "rumble"): [_PAD_ON],
     ("pad", "rumble_strength"): [_PAD_ON, (("pad", "rumble"), True, "Rumble is off")],

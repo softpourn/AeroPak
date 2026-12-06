@@ -783,6 +783,27 @@ def throttle_speed(t):
     if t < 0:
         return THROTTLE_REVERSE_SPEED
     return MIN_SPEED + (MAX_SPEED - MIN_SPEED) * min(1.0, t) ** THROTTLE_CURVE
+def throttle_for(speed):
+    """AeroPak: the throttle position that flies at this speed (the inverse of throttle_speed)."""
+    if MAX_SPEED <= MIN_SPEED:
+        return 1.0
+    x = (float(speed) - MIN_SPEED) / (MAX_SPEED - MIN_SPEED)
+    return max(0.01, min(1.0, max(0.0, x) ** (1.0 / max(1e-3, THROTTLE_CURVE))))
+PROFILE_ENVS = ("planet", "space", "water")
+def apply_profile(env):
+    """AeroPak: the [planet] / [space] / [water] profile's speeds for where you are ([profiles] auto = yes).
+    Returns False (and changes nothing) when profiles are off."""
+    global MIN_SPEED, MAX_SPEED, AFTERBURNER, THROTTLE_UP, WATER_MAX_SPEED
+    if not SET.profiles.get("auto", True) or env not in PROFILE_ENVS:
+        return False
+    p = getattr(SET, env)
+    MAX_SPEED = float(p["top_speed"])
+    MIN_SPEED = min(float(SET.flight["min_speed"]), MAX_SPEED * 0.5)
+    AFTERBURNER = float(p["boost"])
+    THROTTLE_UP = float(p["acceleration"])
+    if env == "water":
+        WATER_MAX_SPEED = MAX_SPEED
+    return True
 def throttle_step(t, fin, dt, now, lock):
     if fin > 0:
         return min(1.0, t + fin * dt / THROTTLE_UP), None, False
@@ -1630,6 +1651,7 @@ def main():
     warpfx_start()
     dive = False
     water = False
+    prof_env = None
     jet_relight = None
     cruise_seen = False
     stale_now, verify_t = False, 0.0
@@ -2724,6 +2746,13 @@ def main():
             fw, st, cl = PAD.axes(fw, st, cl, kb_("W", "S"), kb_("D", "A"),
                                   kb_(CLIMB, DESCEND))
             fin_ = fw
+            env_ = "space" if space else ("water" if water else "planet")
+            if apply_profile(env_) and env_ != prof_env:
+                if prof_env is not None:
+                    print(f"flight profile: {env_.upper()} (top {MAX_SPEED:g}, boost x{AFTERBURNER:g})", flush=True)
+                    if on and THROTTLE_MODE and not cruise:
+                        throttle = throttle_for(getattr(SET, env_)["default_speed"])
+            prof_env = env_
             if THROTTLE_MODE:
                 throttle, thr_lock, reversing = throttle_step(throttle, fin_, dt, now, thr_lock)
                 if suspended:

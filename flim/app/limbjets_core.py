@@ -235,6 +235,25 @@ def limb_flames_on():
         return cp.get("effects", "limb_flames", fallback="no").strip().lower() in ("yes", "true", "1", "on")
     except Exception:
         return False
+_STYLE = [0.0, None]
+def jetpack_style():
+    """AeroPak: settings.ini [effects] pose = jetpack (default): no Iron Man hand poses, and no flame
+    trail from the backpack in flight (the jetpack's own glow only). Re-read every 2 s."""
+    now = time.perf_counter()
+    if now - _STYLE[0] > 2.0:
+        _STYLE[0] = now
+        import configparser
+        cp = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=(";", "#"), strict=False)
+        try:
+            cp.read(os.path.join(os.path.dirname(ROOT), "settings.ini"), encoding="utf-8-sig")
+            v = cp.get("effects", "pose", fallback="jetpack").strip().lower() != "ironman"
+        except Exception:
+            v = True
+        if v != _STYLE[1]:
+            log.info("look: " + ("jetpack (no hand poses, no backpack flame trail in flight)" if v
+                                 else "Iron Man (hand poses, backpack flames on the afterburner)"))
+        _STYLE[1] = v
+    return _STYLE[1]
 def refresh_after(st, this):
     this = addr(this)
     st.in_refresh = False
@@ -280,6 +299,11 @@ def refresh_after(st, this):
                 st.limb_nodes.append(h)
     log.info(f"limb jet records {before}->{after}: {len(st.limb_nodes)} limb nodes, "
              f"{len(st.pack_nodes)} backpack nodes")
+    try:  # AeroPak: which backpack nodes are flames and which the glow (for a later starship-style trail)
+        log.info("backpack nodes: " + ", ".join(f"0x{h:X} {(lambda x: x.decode(errors='replace') if isinstance(x, bytes) else x)(nms().Engine.GetNodeName(_tk(h)))}"
+                                                 for h in st.pack_nodes))
+    except Exception as e:
+        log.info(f"backpack node names unreadable ({e!r})")
 def builder_before(st, cap, node):
     cap = addr(cap)
     if st.in_refresh and not st.building and cap:
@@ -451,7 +475,7 @@ def update(st, this):
         st.prov_hidden = False
         for h in getattr(st, "pack_tk", ()):
             act(h, True)
-    burner = want and getattr(st, "burner", False)
+    burner = want and getattr(st, "burner", False) and not jetpack_style()
     if want != st.shown:
         st.want_t = now
     if want:
@@ -1899,7 +1923,7 @@ def _quarter_live(st, now):
             and now - getattr(st, "fly_since", now) >= QUARTER_SETTLE)
 QUARTER_IN_WATER = False
 def _quarter_on(thr, kf, space, water):
-    if thr is None or space or (water and not QUARTER_IN_WATER) or kf <= 0:
+    if thr is None or space or (water and not QUARTER_IN_WATER) or kf <= 0 or jetpack_style():
         return 0.0
     t, _, fq, _, fl = thr
     if fl & (THR_SPACE | THR_REVERSING | THR_BRAKING) or not fl & THR_AHEAD:

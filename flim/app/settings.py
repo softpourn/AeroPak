@@ -41,19 +41,24 @@ DEFAULTS = {
                    hover_move_speed=10.0),
     "boom": dict(charge_time=1.2, kick_scale=1.0, boost=6.0, refill_time=16.0),
     "cruise": dict(top_speed_kms=200.0, tier_fill_time=2.0, drain_time=2.0, boost_cruise="yes"),
+    # AeroPak: flight profiles, picked by where you are (auto = no: [flight]'s values everywhere)
+    "profiles": dict(auto="yes"),
+    "planet": dict(default_speed=18.0, top_speed=80.0, boost=2.4, acceleration=2.5),
+    "space": dict(default_speed=40.0, top_speed=180.0, boost=2.8, acceleration=2.0),
+    "water": dict(default_speed=8.0, top_speed=19.0, boost=1.5, acceleration=3.0),
     "camera": dict(recenter_delay=5.0, speed_effects="yes", motion_blur="yes", effects_strength=1.0,
                    camera_kicks="yes"),
     "sound": dict(cues="yes", sound_volume=1000, suit_sounds="yes", boom_sounds="yes",
                   interplanetary="yes", hum_volume=0.55),
     "hud": dict(hud="yes", space_map="yes", shock_waves="yes"),
-    "effects": dict(warp_effects="yes", warp_blur="yes", limb_flames="no"),
+    "effects": dict(warp_effects="yes", warp_blur="yes", limb_flames="no", pose="jetpack"),
     "panel": dict(always_on_top="no", open_with_flight="no", confirm_quit="yes", warm_start="yes"),
     "debug": dict(flight_log="no", verbose="no"),
 }
 KEY_SETTINGS = ("forward", "back", "left", "right", "fly_toggle", "climb", "descend", "afterburner",
                 "faster", "slower", "quit", "arm_toggle", "arsenal_toggle", "panel")
 MOVE_KEYS = ("forward", "back", "left", "right", "climb", "descend")
-CHOICES = {("flight", "afterburner_mode"): ("toggle", "hold")}
+CHOICES = {("flight", "afterburner_mode"): ("toggle", "hold"), ("effects", "pose"): ("jetpack", "ironman")}
 LEGACY = {("hud", "hud"): {"gauge": "yes", "classic": "yes"},
           ("sound", "interplanetary"): {"mine": "yes", "classic": "yes"}}
 RANGES = {("flight", "start_speed"): (1, 500), ("flight", "min_speed"): (1, 500),
@@ -71,6 +76,9 @@ RANGES = {("flight", "start_speed"): (1, 500), ("flight", "min_speed"): (1, 500)
           ("cruise", "top_speed_kms"): (100.0, 450.0), ("cruise", "tier_fill_time"): (0.3, 5.0),
           ("cruise", "drain_time"): (0.3, 10.0),
           ("camera", "effects_strength"): (0.0, 2.0), ("sound", "hum_volume"): (0.0, 1.0)}
+for _env in ("planet", "space", "water"):
+    RANGES.update({(_env, "default_speed"): (1.0, 500.0), (_env, "top_speed"): (2.0, 500.0),
+                   (_env, "boost"): (1.0, 5.0), (_env, "acceleration"): (0.3, 10.0)})
 TRUE, FALSE = ("yes", "true", "on", "1"), ("no", "false", "off", "0")
 PAD_LIMITS = {"stick_curve": (0.5, 4.0), "double_tap_window": (0.15, 1.0), "quit_hold": (0.0, 5.0),
               "stick_deadzone": (0.0, 0.95), "trigger_deadzone": (0.0, 0.95), "move_threshold": (0.0, 0.95),
