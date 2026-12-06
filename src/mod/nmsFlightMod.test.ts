@@ -163,7 +163,7 @@ test('external Suit scripts are embedded, shipped and share the bridge layout', 
   const defaults = JSON.parse(generateSuitDefaultsJson(DEFAULT_FLIGHT_CONFIG, FLIGHT_PRESETS));
   assert.deepEqual(
     Object.values(defaults.presets).map((p: any) => p.cruise_speed),
-    [54, 96, 34, 50],
+    [180, 260, 90, 200],
   );
 
   const bat = generateStartFlightBat(DEFAULT_FLIGHT_CONFIG);

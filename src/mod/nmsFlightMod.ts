@@ -3849,33 +3849,48 @@ export function generateSuitDefaultsJson(
   config: FlightModConfig,
   presets: FlightPreset[] = FLIGHT_PRESETS,
 ): string {
+  // Ship-scale speeds (u/s). For reference, Fly Like Iron Man tops out around 220 u/s on a planet,
+  // about 530 with afterburner, sonic bursts above 1000, and the physics engine stops at about 20000.
+  const ship: Record<string, [number, number, number]> = {
+    'balanced-ship-skip': [180, 500, 6000],
+    'interplanetary-supersonic': [260, 800, 19000],
+    'precision-explorer': [90, 260, 3000],
+    custom: [200, 600, 10000],
+  };
   const out: Record<string, unknown> = {};
   for (const preset of presets) {
     const p = { ...config, ...preset.config };
-    const cruise = p.rocketBootsMaxSpeed;
+    const [cruise, boost, space] = ship[preset.id] ?? [200, 600, 10000];
     out[SUIT_PRESET_KEYS[preset.id] ?? preset.id] = {
       name: preset.name,
       cruise_speed: cruise,
-      boost_speed: Math.round(cruise * 1.8),
-      space_speed: p.interplanetarySupersonic ? p.interplanetaryMaxSpeed : Math.round(cruise * 3),
-      accel: p.forwardThrust,
+      boost_speed: boost,
+      space_speed: space,
+      space_spool_time: 4,
+      accel: Math.round(cruise * 0.9),
       brake: p.airBrake,
       hover_drag: 2.5,
-      climb_speed: Math.round(p.verticalLift * 0.5),
-      strafe_speed: 14,
-      sonic_threshold: p.sonicBoomThreshold,
+      climb_speed: Math.round(Math.max(30, cruise * 0.35)),
+      strafe_speed: 20,
+      sonic_threshold: Math.round(cruise * 0.8),
       turn_grip: 3.0,
     };
   }
   const first = Object.keys(out)[0] ?? 'cruiser';
   return `${JSON.stringify(
     {
+      version: 2,
       active_preset: first,
       presets: out,
       options: {
         hold_space: true,
         infinite_fuel: config.fuelMode === 'infinite',
         invert_pitch: config.mirrorShipInvertY,
+        control_scheme: 'ship',
+        ship_turn_rate: 110,
+        ship_yaw_rate: 70,
+        throttle_up_time: 2.0,
+        throttle_down_time: 1.2,
         double_tap_window: config.doubleTapWindow,
         pitch_angle_deg: 30,
         sonic_kick: 40,

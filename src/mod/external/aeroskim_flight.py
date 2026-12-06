@@ -37,12 +37,13 @@ TICK = 0.004
 FALLBACK_SETTINGS = {
     "active_preset": "cruiser",
     "presets": {
-        "cruiser": {"name": "Cruiser", "cruise_speed": 54, "boost_speed": 97, "space_speed": 650,
-                    "accel": 72, "brake": 8.5, "hover_drag": 2.5, "climb_speed": 19, "strafe_speed": 14,
-                    "sonic_threshold": 28, "turn_grip": 3.0},
+        "cruiser": {"name": "Cruiser", "cruise_speed": 180, "boost_speed": 500, "space_speed": 6000,
+                    "space_spool_time": 4, "accel": 162, "brake": 8.5, "hover_drag": 2.5, "climb_speed": 63,
+                    "strafe_speed": 20, "sonic_threshold": 144, "turn_grip": 3.0},
     },
     "options": {"hold_space": True, "infinite_fuel": True, "invert_pitch": False, "double_tap_window": 0.35,
-                "pitch_angle_deg": 30, "sonic_kick": 40, "auto_land": True},
+                "pitch_angle_deg": 30, "sonic_kick": 40, "auto_land": True, "control_scheme": "ship",
+                "ship_turn_rate": 110, "ship_yaw_rate": 70, "throttle_up_time": 2.0, "throttle_down_time": 1.2},
 }
 
 _log_f = None
@@ -162,18 +163,32 @@ def foreground_pid():
 
 
 # ----------------------------------------------------------------------------- settings
+def _read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
 def load_settings():
-    for path in (SETTINGS, DEFAULTS):
+    """aeroskim_suit.json, created from (and upgraded to) the shipped defaults' version."""
+    defaults = _read_json(DEFAULTS)
+    data = _read_json(SETTINGS)
+    if defaults and (data is None or data.get("version", 1) < defaults.get("version", 1)):
+        if data is not None:
+            # New preset scale shipped: take the new presets, keep the player's options.
+            defaults["options"] = dict(defaults.get("options", {}), **data.get("options", {}))
+            if data.get("active_preset") in defaults.get("presets", {}):
+                defaults["active_preset"] = data["active_preset"]
+            log("settings upgraded to the new preset speeds")
+        data = defaults
         try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-            if path == DEFAULTS and not os.path.exists(SETTINGS):
-                with open(SETTINGS, "w", encoding="utf-8") as f:
-                    json.dump(data, f, indent=2)
-            return data
-        except (OSError, ValueError):
-            continue
-    return json.loads(json.dumps(FALLBACK_SETTINGS))
+            with open(SETTINGS, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+        except OSError:
+            pass
+    return data or json.loads(json.dumps(FALLBACK_SETTINGS))
 
 
 def settings_mtime():
@@ -251,6 +266,11 @@ class Flight:
         self.sonic_armed = True
         self.tank_full = 0.0
         self.warned_cam = False
+        self.boost_since = 0.0
+        self.throttle = 0.0
+        self.hdg = (0.0, 0.0, 1.0)
+        self.yaw_off = 0.0
+        self.cam_prev = None
 
     # -- settings
     def preset(self):
@@ -299,9 +319,12 @@ class Flight:
         up = unit(h["up"], (0.0, 1.0, 0.0))
         if not airborne or length(self.v) < 1.0:
             self.v = add(self.v, mul(up, 6.0))
+        self.throttle, self.yaw_off, self.boost_since = 0.0, 0.0, 0.0
+        cam = unit(h["fwd"]) if h["flags"] & 16 else ()
+        self.hdg = cam if cam else (unit(self.v) if length(self.v) > 1.0 else self.fwd)
         if self.opt("hold_space"):
             self.hold(now)
-        log("flight ON")
+        log(f"flight ON ({self.opt('control_scheme')} controls)")
 
     def disengage(self, why=""):
         if self.flying:
@@ -389,66 +412,19 @@ class Flight:
             cam_up = up
         in_space = bool(h["flags"] & 1) and h["state"] == SPACE_STATE
 
-        cruise = key("E") or rt
-        boost = key("SHIFT") or key("B") or bool(btn & 0x0100)
-        brake = key("C") or key("Q") or lt
-        pitch = (1.0 if key("S") else 0.0) - (1.0 if key("W") else 0.0)
-        if self.opt("invert_pitch"):
-            pitch = -pitch
-        strafe = (1.0 if key("D") else 0.0) - (1.0 if key("A") else 0.0)
         climb = (1.0 if key("R") else 0.0) - (1.0 if key("F") else 0.0)
-        if p:
-            if abs(p.sThumbLX) > 8000:
-                strafe = max(-1.0, min(1.0, p.sThumbLX / 32767.0))
-            if abs(p.sThumbLY) > 8000:
-                pitch = max(-1.0, min(1.0, p.sThumbLY / 32767.0))
-            if btn & 0x2000:
-                climb = -1.0
-            if btn & 0x4000:
-                climb = 1.0
-
-        # S = nose up, W = nose down; tilt toward camera up so it doesn't depend on axis handedness.
-        a = math.radians(self.opt("pitch_angle_deg")) * pitch
-        direction = unit(add(mul(self.fwd, math.cos(a)), mul(cam_up, math.sin(a))), self.fwd)
-        target = pr["cruise_speed"]
-        if boost:
-            target = pr["space_speed"] if in_space else pr["boost_speed"]
-        v = self.v
-        spd = length(v)
-
-        if cruise and brake:
-            # Drift: keep momentum and heading, slide while the camera turns.
-            if not self.drifting:
-                self.drifting, self.drift_speed = True, spd
-            v = mul(v, math.exp(-0.15 * dt))
+        if p and btn & 0x2000:
+            climb = -1.0
+        if p and btn & 0x4000:
+            climb = 1.0
+        if self.opt("control_scheme") == "ship":
+            v, direction, cruise = self.ship_step(h, now, dt, p, btn, up, right, in_space, pr, climb)
         else:
-            if self.drifting and cruise and self.drift_speed >= pr["sonic_threshold"]:
-                v = mul(direction, max(spd, self.drift_speed) * 1.25)
-                spd = length(v)
-                log("SONIC BOOM (drift release)")
-            self.drifting = False
-            if cruise:
-                # Speed above target (boost released, sonic boom) bleeds off gently.
-                rate = pr["accel"] * (1.0 if spd < target else 0.35)
-                new_spd = spd + max(-rate * dt, min(rate * dt, target - spd))
-                vdir = unit(v, direction) if spd > 1.0 else direction
-                vdir = slerp_dir(vdir, direction, pr["turn_grip"] * dt * math.pi)
-                v = mul(vdir, new_spd)
-            elif brake:
-                v = mul(v, math.exp(-pr["brake"] * dt))
-            else:
-                v = mul(v, math.exp(-pr["hover_drag"] * dt))
-
-        if climb:
-            vz = dot(v, up)
-            v = add(v, mul(up, (climb * pr["climb_speed"] - vz) * min(1.0, 6.0 * dt)))
-        if strafe and not cruise:
-            vs = dot(v, right)
-            v = add(v, mul(right, (strafe * pr["strafe_speed"] - vs) * min(1.0, 6.0 * dt)))
+            v, direction, cruise = self.classic_step(now, dt, p, btn, lt, rt, up, right, cam_up, in_space, pr, climb)
 
         caps = key("CAPS") or bool(btn & 0x0080)
         if caps and not self.prev_caps:
-            v = add(v, mul(direction, self.opt("sonic_kick")))
+            v = add(v, mul(direction, max(self.opt("sonic_kick"), 0.5 * pr["cruise_speed"])))
             log("SONIC BOOM (manual)")
         self.prev_caps = caps
 
@@ -487,6 +463,158 @@ class Flight:
                 self.disengage("(landed)")
         else:
             self.grounded_since = 0.0
+
+    def classic_step(self, now, dt, p, btn, lt, rt, up, right, cam_up, in_space, pr, climb):
+        """Original AeroSkim scheme: E cruise, W/S pitch, C brake, flies where the camera looks."""
+        cruise = key("E") or rt
+        boost = key("SHIFT") or key("B") or bool(btn & 0x0100)
+        brake = key("C") or key("Q") or lt
+        pitch = (1.0 if key("S") else 0.0) - (1.0 if key("W") else 0.0)
+        if self.opt("invert_pitch"):
+            pitch = -pitch
+        strafe = (1.0 if key("D") else 0.0) - (1.0 if key("A") else 0.0)
+        if p:
+            if abs(p.sThumbLX) > 8000:
+                strafe = max(-1.0, min(1.0, p.sThumbLX / 32767.0))
+            if abs(p.sThumbLY) > 8000:
+                pitch = max(-1.0, min(1.0, p.sThumbLY / 32767.0))
+
+        # S = nose up, W = nose down; tilt toward camera up so it doesn't depend on axis handedness.
+        a = math.radians(self.opt("pitch_angle_deg")) * pitch
+        direction = unit(add(mul(self.fwd, math.cos(a)), mul(cam_up, math.sin(a))), self.fwd)
+        # Boost: boost_speed at once; keep holding it (with cruise) and it spools up to space_speed
+        # over space_spool_time seconds - ship-style, on a planet or in space.
+        target = pr["cruise_speed"]
+        if boost and cruise:
+            if not self.boost_since:
+                self.boost_since = now
+            spool = 1.0 if in_space else max(0.0, (now - self.boost_since - 1.5) / max(0.5, pr["space_spool_time"]))
+            spool = min(1.0, spool)
+            target = pr["boost_speed"] + (pr["space_speed"] - pr["boost_speed"]) * spool * spool
+        elif boost:
+            target = pr["boost_speed"]
+        if not (boost and cruise):
+            self.boost_since = 0.0
+        v = self.v
+        spd = length(v)
+
+        if cruise and brake:
+            # Drift: keep momentum and heading, slide while the camera turns.
+            if not self.drifting:
+                self.drifting, self.drift_speed = True, spd
+            v = mul(v, math.exp(-0.15 * dt))
+        else:
+            if self.drifting and cruise and self.drift_speed >= pr["sonic_threshold"]:
+                v = mul(direction, max(spd, self.drift_speed) * 1.25)
+                spd = length(v)
+                log("SONIC BOOM (drift release)")
+            self.drifting = False
+            if cruise:
+                # Speed above target (boost released, sonic boom) bleeds off gently.
+                # Accelerate harder the further below target (ship-like); bleed extra speed gently.
+                rate = max(pr["accel"], (target - spd) * 0.8) if spd < target else pr["accel"] * 0.35
+                new_spd = spd + max(-rate * dt, min(rate * dt, target - spd))
+                vdir = unit(v, direction) if spd > 1.0 else direction
+                vdir = slerp_dir(vdir, direction, pr["turn_grip"] * dt * math.pi)
+                v = mul(vdir, new_spd)
+            elif brake:
+                v = mul(v, math.exp(-pr["brake"] * dt))
+            else:
+                v = mul(v, math.exp(-pr["hover_drag"] * dt))
+
+        if climb:
+            vz = dot(v, up)
+            v = add(v, mul(up, (climb * pr["climb_speed"] - vz) * min(1.0, 6.0 * dt)))
+        if strafe and not cruise:
+            vs = dot(v, right)
+            v = add(v, mul(right, (strafe * pr["strafe_speed"] - vs) * min(1.0, 6.0 * dt)))
+
+        return v, direction, cruise
+
+    def ship_step(self, h, now, dt, p, btn, up, right, in_space, pr, climb):
+        """NMS ship-style: W/RT throttle up and the speed holds, S/LT throttle down to a hover (then
+        slow reverse), the nose turns toward where you aim at a ship's turn rate, A/D yaw (strafe
+        at a hover), C brake, Shift boost (keep holding to spool up), W+C drift into a sonic boom."""
+        rt_v = (p.bRightTrigger / 255.0) if p else 0.0
+        lt_v = (p.bLeftTrigger / 255.0) if p else 0.0
+        up_in = 1.0 if key("W") else (rt_v if rt_v > 0.1 else 0.0)
+        down_in = 1.0 if key("S") else (lt_v if lt_v > 0.1 else 0.0)
+        hard_brake = key("C") or key("Q")
+        boost = key("SHIFT") or key("B") or bool(btn & 0x0040) or bool(btn & 0x0100)
+        yaw_in = (1.0 if key("D") else 0.0) - (1.0 if key("A") else 0.0)
+        if p and abs(p.sThumbLX) > 8000:
+            yaw_in = max(-1.0, min(1.0, p.sThumbLX / 32767.0))
+        drifting = hard_brake and up_in > 0.0
+
+        self.throttle += (up_in / max(0.2, self.opt("throttle_up_time"))
+                          - down_in / max(0.2, self.opt("throttle_down_time"))) * dt
+        if hard_brake and not drifting:
+            self.throttle *= math.exp(-6.0 * dt)
+        self.throttle = max(-0.2, min(1.0, self.throttle))
+        cruise = self.throttle > 0.05 or boost
+
+        # Steering: the nose chases where you aim (the camera) at a limited, speed-dependent rate.
+        cam = unit(h["fwd"]) if h["flags"] & 16 else ()
+        if cam:
+            if self.cam_prev is not None and dot(cam, self.cam_prev) < math.cos(math.radians(0.3)):
+                self.yaw_off *= math.exp(-4.0 * dt)  # aiming with the mouse takes over from A/D yaw
+            self.cam_prev = cam
+        spd = length(self.v)
+        if yaw_in and self.throttle > 0.05:
+            side = 1.0 if dot(cross(up, self.hdg), right) >= 0.0 else -1.0
+            self.yaw_off += yaw_in * side * math.radians(self.opt("ship_yaw_rate")) * dt
+        aim = rotate(cam, up, self.yaw_off) if cam else self.hdg
+        rate = math.radians(self.opt("ship_turn_rate")) * max(0.35, 1.0 - spd / max(1.0, pr["space_speed"] * 1.2))
+        self.hdg = slerp_dir(self.hdg, unit(aim, self.hdg), rate * dt)
+
+        # Target speed from the throttle; boost overrides it and spools toward full speed.
+        if boost and self.throttle >= 0.0:
+            if not self.boost_since:
+                self.boost_since = now
+            spool = 1.0 if in_space else max(0.0, (now - self.boost_since - 1.5) / max(0.5, pr["space_spool_time"]))
+            spool = min(1.0, spool)
+            target = pr["boost_speed"] + (pr["space_speed"] - pr["boost_speed"]) * spool * spool
+        else:
+            self.boost_since = 0.0
+            target = self.throttle * pr["cruise_speed"]
+
+        v = self.v
+        along = dot(v, self.hdg)
+        lateral = sub(v, mul(self.hdg, along))
+        if drifting:
+            if not self.drifting:
+                self.drifting, self.drift_speed = True, spd
+            along *= math.exp(-0.1 * dt)
+            lateral = mul(lateral, math.exp(-0.15 * dt))  # slide: momentum keeps its old heading
+        else:
+            if self.drifting and self.drift_speed >= pr["sonic_threshold"]:
+                along = max(along, self.drift_speed) * 1.25
+                lateral = (0.0, 0.0, 0.0)
+                log("SONIC BOOM (drift release)")
+            self.drifting = False
+            if hard_brake:
+                along *= math.exp(-pr["brake"] * dt)
+                lateral = mul(lateral, math.exp(-pr["brake"] * dt))
+            else:
+                if along < target:
+                    rate_a = max(pr["accel"], (target - along) * 0.8)
+                else:
+                    # Hovering: settle quickly. Coming off boost: coast down gradually like a ship.
+                    if target <= 1.0:
+                        rate_a = pr["accel"] + pr["hover_drag"] * abs(along) * 0.5
+                    else:
+                        rate_a = pr["accel"] * 0.35 + 0.15 * abs(along)
+                along += max(-rate_a * dt, min(rate_a * dt, target - along))
+                lateral = mul(lateral, math.exp(-pr["turn_grip"] * dt))
+        v = add(mul(self.hdg, along), lateral)
+
+        if climb:
+            vz = dot(v, up)
+            v = add(v, mul(up, (climb * pr["climb_speed"] - vz) * min(1.0, 6.0 * dt)))
+        if yaw_in and self.throttle <= 0.05:
+            vs = dot(v, right)
+            v = add(v, mul(right, (yaw_in * pr["strafe_speed"] - vs) * min(1.0, 6.0 * dt)))
+        return v, self.hdg, cruise
 
 
 def main():
