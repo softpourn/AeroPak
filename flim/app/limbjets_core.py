@@ -3885,8 +3885,10 @@ def _rigid_arms(st, dt):
         _solve_arm(st, hs[sd], (up_d, fore_d, down, _scale(o_, -1.0)), e)
     _rigid_legs(st, C, hl, hr, down, e)
     _cape_dump(st)
-    _tight_cape(st, down, e)
+    if CAPE_TIGHT_ON:
+        _tight_cape(st, down, e)
 CAPE_CHAINS = tuple(tuple(f"cape_{c}0_{i}_jnt" for i in range(6)) for c in ("L", "C", "R"))
+CAPE_TIGHT_ON = False  # AeroPak: off: it fought the game's cape physics and glitched in flight
 CAPE_TIGHT = 0.8   # at top speed the cape lies this far toward flat along your back (1 = no flutter at all)
 def _tight_cape(st, down, e):
     """AeroPak: at speed the cape lies close along the back (toward the feet), a little flutter left."""
