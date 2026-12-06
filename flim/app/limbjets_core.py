@@ -3110,6 +3110,9 @@ def pose(st, comp, flying):
             P = _quarter_lean(P, getattr(st, "q_w", 0.0), getattr(st, "q_x", 0.0))
             P -= INPUT_VERT * kv
             P -= st.path_elev
+        elif kf < 0 and vf > 0.5:
+            # AeroPak: braking keeps the flight position, easing into a relaxed hover only as you get slow
+            P = FWD_MAX * math.tanh(vf / FWD_SPEED)
         elif kf < 0:
             P = -BACK_MAX * (0.6 + 0.4 * math.tanh(max(-vf, 0.0) / BACK_SPEED))
         elif ks:
