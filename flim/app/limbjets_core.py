@@ -3112,7 +3112,7 @@ def pose(st, comp, flying):
             P -= st.path_elev
         elif kf < 0 and vf > 0.5:
             # AeroPak: braking keeps the flight position, easing into a relaxed hover only as you get slow
-            P = FWD_MAX * math.tanh(vf / FWD_SPEED)
+            P = min(getattr(st, "fly_P", FWD_MAX), FWD_MAX) * math.tanh(vf / FWD_SPEED)
         elif kf < 0:
             P = -BACK_MAX * (0.6 + 0.4 * math.tanh(max(-vf, 0.0) / BACK_SPEED))
         elif ks:
@@ -3132,6 +3132,8 @@ def pose(st, comp, flying):
         if kf > 0:
             P += (PITCH_MAX - P) * getattr(st, "dive", 0.0)
         P *= 1.0 - getattr(st, "flare", 0.0)
+        if kf > 0 and getattr(st, "dive", 0.0) < 0.1 and math.isfinite(P):
+            st.fly_P = P  # AeroPak: the lean you fly at; braking holds it until you're slow
         if kf > 0:
             ve = getattr(st, "view_elev", 0.0)
             if ve <= 0.0:
