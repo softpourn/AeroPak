@@ -3895,12 +3895,21 @@ def _rigid_arms(st, dt):
         return
     e = w * w * (3 - 2 * w)
     back_ = None
-    try:  # flying belly-down, your back faces the sky: the planet's up, square to the body
-        pl_ = getattr(st, "player", None)
-        if pl_:
-            gu_ = _norm(_v(pl_ + 0x320))[0]
-            back_, nb_ = _norm(_add(gu_, _scale(down, -_dot(gu_, down))))
-            back_ = back_ if nb_ > 0.3 else None
+    try:
+        # AeroPak: the body's own back direction (shoulder line x spine), so the arms move with the body and
+        # never with the world; which way is "back" is a fixed property of the skeleton, settled once
+        lat_, nl_ = _norm(_add(_abs_pos(hs["r"][1]), _scale(_abs_pos(hs["l"][1]), -1.0)))
+        if nl_ > 1e-3:
+            bk_, nb_ = _norm(_cross(down, lat_))
+            if nb_ > 0.3:
+                sg_ = getattr(st, "back_sign", None)
+                pl_ = getattr(st, "player", None)
+                if sg_ is None and pl_:
+                    gu_ = _norm(_v(pl_ + 0x320))[0]
+                    if abs(_dot(gu_, bk_)) > 0.7:  # settle it while flying flat (back to the sky)
+                        sg_ = st.back_sign = 1.0 if _dot(gu_, bk_) > 0 else -1.0
+                if sg_ is not None:
+                    back_ = _scale(bk_, sg_)
     except Exception:
         back_ = None
     if bw > e:  # AeroPak: air brake: arms and legs spread out as you slow down
