@@ -3894,6 +3894,15 @@ def _rigid_arms(st, dt):
     if n_ < 1e-3:
         return
     e = w * w * (3 - 2 * w)
+    back_ = None
+    try:  # flying belly-down, your back faces the sky: the planet's up, square to the body
+        pl_ = getattr(st, "player", None)
+        if pl_:
+            gu_ = _norm(_v(pl_ + 0x320))[0]
+            back_, nb_ = _norm(_add(gu_, _scale(down, -_dot(gu_, down))))
+            back_ = back_ if nb_ > 0.3 else None
+    except Exception:
+        back_ = None
     if bw > e:  # AeroPak: air brake: arms and legs spread out as you slow down
         eb = bw * bw * (3 - 2 * bw)
         for sd in "lr":
@@ -3913,23 +3922,13 @@ def _rigid_arms(st, dt):
         if no_ < 1e-3:
             continue
         o_, _ = _norm(_add(o_, _scale(down, -_dot(o_, down))))
-        acc_ = getattr(st, "pose_acc", None)
-        tk_ = 0.0
-        if acc_ is not None and _finite(acc_):
-            tk_ = min(1.0, max(0.0, _dot(acc_, o_) / TURN_ARM_ACC))  # the arm on the inside of a turn
-        ta_ = st.__dict__.setdefault("turn_arm", {"l": 0.0, "r": 0.0})
-        ta_[sd] += (tk_ - ta_[sd]) * (1.0 - math.exp(-dt / TURN_ARM_EASE))  # smoothed: no twitching
-        k_ = ta_[sd] if ta_[sd] > 0.02 else 0.0
-        # pinned along the side, easing toward the air brake's straight arm (palm forward) by how hard you turn
-        rig_u = _norm(_add(down, _scale(o_, 0.10)))[0]
-        rig_f = _norm(_add(down, _scale(o_, 0.03)))[0]
-        brk_u = _norm(_add(_scale(o_, 0.65), _scale(down, 0.55)))[0]
-        up_d = _slerp_dir(rig_u, brk_u, k_)
-        fore_d = _slerp_dir(rig_f, brk_u, k_)
-        palm_d = _slerp_dir(_scale(o_, -1.0), _scale(down, -1.0), k_)
-        _solve_arm(st, hs[sd], (up_d, fore_d, _slerp_dir(down, brk_u, k_), palm_d),
-                   min(1.0, max(e * 3.0, k_)) * AIRBRAKE_ARMS)  # near-full weight: a half blend with the
-        # game's moving animation is what looked choppy (the air brake, at full weight, looked right)
+        # AeroPak: a static flight pose: arms out at half the air brake's angle, a little behind the hips,
+        # palms forward and turned slightly in
+        u_ = _norm(_add(_scale(o_, 0.30), _scale(down, 0.70)))[0]
+        if back_ is not None:
+            u_ = _norm(_add(u_, _scale(back_, ARM_BACK)))[0]
+        palm_d = _norm(_add(_scale(down, -0.8), _scale(o_, -0.35)))[0]
+        _solve_arm(st, hs[sd], (u_, u_, u_, palm_d), min(1.0, e * 3.0) * AIRBRAKE_ARMS)
     _rigid_legs(st, C, hl, hr, down, e)
     _cape_dump(st)
     if CAPE_TIGHT_ON:
@@ -4001,6 +4000,7 @@ BRAKE_PITCH_MAX = 72.0  # AeroPak: the most you lean forward while braking (90 =
 TURN_ARM_ACC = 25.0     # sideways acceleration (m/s^2) at which the inside arm is fully out in a turn
 TURN_ARM_OUT = 0.55
 TURN_ARM_EASE = 0.6
+ARM_BACK = 0.18        # how far behind the hips the flight arms sit
 AIRBRAKE_MIN = 8.0     # AeroPak: m/s below which braking no longer spreads you out
 AIRBRAKE_EASE = 0.25
 AIRBRAKE_SPREAD = 0.28  # how wide the legs open for the air brake
