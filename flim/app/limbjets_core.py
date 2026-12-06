@@ -3916,10 +3916,19 @@ def _rigid_arms(st, dt):
         acc_ = getattr(st, "pose_acc", None)
         tk_ = 0.0
         if acc_ is not None and _finite(acc_):
-            tk_ = min(1.0, max(0.0, _dot(acc_, o_) / TURN_ARM_ACC))  # the arm on the inside of a turn eases out
-        up_d = _norm(_add(down, _scale(o_, 0.10 + TURN_ARM_OUT * tk_)))[0]
-        fore_d = _norm(_add(down, _scale(o_, 0.03 + TURN_ARM_OUT * 0.8 * tk_)))[0]
-        _solve_arm(st, hs[sd], (up_d, fore_d, down, _scale(o_, -1.0)), e)
+            tk_ = min(1.0, max(0.0, _dot(acc_, o_) / TURN_ARM_ACC))  # the arm on the inside of a turn
+        ta_ = st.__dict__.setdefault("turn_arm", {"l": 0.0, "r": 0.0})
+        ta_[sd] += (tk_ - ta_[sd]) * (1.0 - math.exp(-dt / TURN_ARM_EASE))  # smoothed: no twitching
+        k_ = ta_[sd] if ta_[sd] > 0.02 else 0.0
+        # pinned along the side, easing toward the air brake's straight arm (palm forward) by how hard you turn
+        rig_u = _norm(_add(down, _scale(o_, 0.10)))[0]
+        rig_f = _norm(_add(down, _scale(o_, 0.03)))[0]
+        brk_u = _norm(_add(_scale(o_, 0.65), _scale(down, 0.55)))[0]
+        up_d = _slerp_dir(rig_u, brk_u, k_)
+        fore_d = _slerp_dir(rig_f, brk_u, k_)
+        palm_d = _slerp_dir(_scale(o_, -1.0), _scale(down, -1.0), k_)
+        _solve_arm(st, hs[sd], (up_d, fore_d, _slerp_dir(down, brk_u, k_), palm_d),
+                   max(e, k_ * AIRBRAKE_ARMS))
     _rigid_legs(st, C, hl, hr, down, e)
     _cape_dump(st)
     if CAPE_TIGHT_ON:
@@ -3988,8 +3997,9 @@ def _point_joint(st, j, PW, child, tdir, w):
     last[j] = list(out)
     return W2
 BRAKE_PITCH_MAX = 72.0  # AeroPak: the most you lean forward while braking (90 = flat; above = head down)
-TURN_ARM_ACC = 60.0     # sideways acceleration (m/s^2) at which the inside arm is fully out in a turn
+TURN_ARM_ACC = 25.0     # sideways acceleration (m/s^2) at which the inside arm is fully out in a turn
 TURN_ARM_OUT = 0.55
+TURN_ARM_EASE = 0.35
 AIRBRAKE_MIN = 8.0     # AeroPak: m/s below which braking no longer spreads you out
 AIRBRAKE_EASE = 0.25
 AIRBRAKE_SPREAD = 0.28  # how wide the legs open for the air brake
