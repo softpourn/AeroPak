@@ -1041,6 +1041,7 @@ class _RttiResolver:
         self._img = None
         self._vtables = {}
         self._rtti_missing_logged = set()
+        self.deep_scan = False
 
     def _ensure_image(self) -> bool:
         if self._img is not None:
@@ -1057,6 +1058,12 @@ class _RttiResolver:
     def vtables_for(self, class_name: str) -> list:
         if class_name in self._vtables:
             return self._vtables[class_name]
+        # The full-image RTTI search (and the heap / camera scans that depend on its result)
+        # runs on the game's main thread and froze NMS long enough to be killed as a HANG
+        # once module bounds were correct. Disabled unless explicitly enabled.
+        if not self.deep_scan:
+            self._vtables[class_name] = []
+            return []
         out = []
         if not self._ensure_image():
             return out
@@ -1089,7 +1096,11 @@ class _RttiResolver:
         # player was never found. Fall back to "vtable points into NMS.exe".
         if class_name not in self._rtti_missing_logged:
             self._rtti_missing_logged.add(class_name)
-            print(f"[AeroSkim] No RTTI name for {class_name}; using module-bounds vtable check")
+            print(f"[AeroSkim] {class_name}: using module-bounds vtable check (deep RTTI scan off)")
+        if not self._base:
+            base, end = self._mem.module_bounds()  # cheap: no image read
+            if base and end > base:
+                self._base, self._end = base, end
         return bool(self._base and self._base <= vt < self._end)
 
     def find_instances(self, class_name: str, max_hits: int = 128) -> list:
