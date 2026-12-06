@@ -426,6 +426,15 @@ def static_phase(img: PEImage, res: Results, old_exe=None):
         res.set("lookupcam.G", g, "found", "NMS.py globals pattern (GcCameraGlobals)")
     else:
         res.missing("lookupcam.G", "NMS.py globals pattern")
+    pg = globs.get("GcPlayerGlobals")
+    nsrc = "\n".join(s or "" for s in nmspy_types_src())
+    pg_off = (nmspy_struct_offsets(nsrc, "cGcPlayerGlobals") or nmspy_struct_offsets(nsrc, "GcPlayerGlobals")).get(
+        "UnderwaterFluidDensity")
+    if pg and pg_off is not None:
+        # waterspeed.py: FLIM found this block by scanning for stock values, which other mods change
+        res.set("waterspeed.BLOCK", pg + pg_off, "found", "NMS.py globals pattern GcPlayerGlobals + UnderwaterFluidDensity")
+    else:
+        res.missing("waterspeed.BLOCK", "NMS.py GcPlayerGlobals.UnderwaterFluidDensity")
 
     types_src, exported_src = nmspy_types_src()
     if types_src is None:
@@ -1195,6 +1204,14 @@ def live_phase(live: Live, img: PEImage, rtti: Rtti, exported_src, res: Results)
     else:
         res.set("limbjets_core.RVA_LANGUAGE", OLD["limbjets_core.RVA_LANGUAGE"] + gshift, "predicted",
                 "old + DATA_PTR shift")
+
+    # --- waterspeed block: the fields waterspeed.py checks that mods leave alone ---
+    wb = res.get("waterspeed.BLOCK")
+    if wb:
+        dens, pitch, radius = live.f32(base + wb), live.f32(base + wb + 0x40), live.f32(base + wb + 0x48)
+        if abs(dens - 1025.0) < 1e-3 and abs(pitch + 20.0) < 1e-3 and abs(radius - 0.3) < 1e-3:
+            res.set("waterspeed.BLOCK", wb, "verified", "GcPlayerGlobals underwater block reads 1025 / -20 / 0.3 live",
+                    note=f"UnderwaterForce reads {live.f32(base + wb + 4):g} (stock 15; mods change it)")
 
     # --- GcCameraGlobals field values ---
     g = res.get("lookupcam.G")

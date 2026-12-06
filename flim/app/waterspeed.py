@@ -16,6 +16,15 @@ class WaterSpeed:
         pm = self.pm
         mod = pm.process_base
         base, size = mod.lpBaseOfDll, mod.SizeOfImage
+        # AeroPak: GcPlayerGlobals.UnderwaterFluidDensity from offsets.json. The scan below looks for the
+        # stock UnderwaterForce (15.0) and misses when another mod changes it.
+        try:
+            import offsets as O
+            rva = O.VALUES.get("waterspeed.BLOCK")
+            if rva and self._ok(base + rva):
+                return base + rva
+        except Exception:
+            pass
         pat = struct.pack("<2f", 1025.0, 15.0)
         step = 16 << 20
         for off in range(0, size, step):

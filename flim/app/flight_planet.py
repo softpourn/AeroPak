@@ -968,9 +968,17 @@ class ShoulderCam:
             self.base = pymem.process.module_from_name(pm.process_handle, "NMS.exe").lpBaseOfDll
             addrs = [self.base + rva for rva, _ in self.CAMS]
             vals = [pm.read_float(a) for a in addrs]
-            if all(abs(abs(v) - abs(d)) < 1e-3 for v, (_, d) in zip(vals, self.CAMS)):
+            # AeroPak: the addresses come from offsets.json now, so a few cameras changed by other mods
+            # (e.g. AeroSkimJetpack zeroes CharacterRocketBootsCam) no longer disable the feature. Each
+            # camera keeps its current magnitude when mirrored, so those mods' values survive.
+            same = sum(abs(abs(v) - abs(d)) < 1e-3 for v, (_, d) in zip(vals, self.CAMS))
+            if same >= len(self.CAMS) - 3 and all(math.isfinite(v) and abs(v) < 10.0 for v in vals):
                 self.addrs = addrs
-                self.side = 1.0 if vals[-1] * self.CAMS[-1][1] > 0 else -1.0
+                self.mags = [abs(v) for v in vals]
+                self.side = 1.0 if vals[-1] * self.CAMS[-1][1] >= 0 else -1.0
+                if same < len(self.CAMS):
+                    print(f"shoulder camera: {len(self.CAMS) - same} camera(s) changed by another mod; kept as they are",
+                          flush=True)
         except Exception:
             pass
     def ok(self):
@@ -987,8 +995,8 @@ class ShoulderCam:
     def set(self, side):
         if self.addrs:
             self.side = side
-            for a, (_, d) in zip(self.addrs, self.CAMS):
-                pm.write_float(a, d * side)
+            for a, m in zip(self.addrs, self.mags):
+                pm.write_float(a, m * side)
             self._nudge()
     def swap(self, now=None):
         self.set(-self.side)

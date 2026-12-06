@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-06T15:11:08",
+  "generated": "2026-12-06T15:22:21",
   "mode": "live",
   "game": {
     "exe": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\No Man's Sky\\Binaries\\NMS.exe",
@@ -109,7 +109,8 @@
     "viewdir.MGR_OFF": 9621056,
     "viewdir.MGR_VTABLE": 78786096,
     "viewdir.PLAYER_OFF": 7523984,
-    "viewdir.PLAYER_UP": 800
+    "viewdir.PLAYER_UP": 800,
+    "waterspeed.BLOCK": 87236016
   },
   "report": {
     "charstate.OFFSET": {
@@ -117,7 +118,7 @@
       "status": "verified",
       "how": "component int is a known state",
       "old_185034": "0x214",
-      "note": "reads 16 now (0/2/7 ground, 8 air, 16 space); re-check while jetpacking"
+      "note": "reads 0 now (0/2/7 ground, 8 air, 16 space); re-check while jetpacking"
     },
     "charstate.SPAWN_STATE": {
       "value": "0xD6000",
@@ -399,7 +400,7 @@
       "status": "verified",
       "how": "body->havok heap ptr, finite vel",
       "old_185034": "0x90",
-      "note": "vel=(2.692531779757701e-07, 2.5668288827773722e-08, -4.950557581651083e-07)"
+      "note": "vel=(2.152404121602558e-08, -6.236774652279564e-08, 2.2267936117259524e-07)"
     },
     "lookup.CTRL_BODY": {
       "value": "0x200",
@@ -573,6 +574,12 @@
       "how": "mGraphicsMatrix(0x310) up row",
       "old_185034": "0x320",
       "note": "|up|=1.000"
+    },
+    "waterspeed.BLOCK": {
+      "value": "0x5331DB0",
+      "status": "verified",
+      "how": "GcPlayerGlobals underwater block reads 1025 / -20 / 0.3 live",
+      "note": "UnderwaterForce reads 18 (stock 15; mods change it)"
     }
   }
 }
