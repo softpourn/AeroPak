@@ -129,8 +129,9 @@ ROWS = [
         lambda V: f"Holding climb ({K(V, 'climb')}) lights the afterburner for a faster climb.", "toggle", None, None),
     Row("POWERS", "burner", "flight", "afterburner_power", "Thrust", _help_burner, "slider", (1.5, 4.0, 0.1), _times()),
     Row("POWERS", "burner", "flight", "afterburner_time", "Burn time",
-        "Seconds of burn on a full charge. Run it dry and it cools down until it is full again.",
-        "slider", (3, 60, 1), _secs(0)),
+        "Seconds of burn on a full charge. Run it dry and it cools down until it is full again. "
+        "0: it never overheats, so held it burns like ship boost.",
+        "slider", (0, 60, 1), lambda v: "NEVER" if float(v) <= 0 else f"{float(v):.0f} S"),
     Row("POWERS", "burner", "flight", "afterburner_recharge", "Recharge time",
         "Seconds to refill from empty. It starts refilling 1 s after it stops burning.", "slider", (3, 60, 1), _secs(0)),
     Row("POWERS", "sonic", "boom", "kick_scale", "Kick strength", _help_kick, "slider", (0.5, 2.0, 0.1), _times()),

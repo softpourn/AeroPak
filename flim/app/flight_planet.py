@@ -2808,7 +2808,8 @@ def main():
             burning = (burner or (cl > 0 and not space and SET.flight["climb_fires_afterburner"])) and not ab_locked
             if burning:
                 ab_last = now
-                ab_fuel -= dt / AB_FUEL_TIME
+                if AB_FUEL_TIME > 0.0:  # AeroPak: 0 = never overheats (holds like ship boost)
+                    ab_fuel -= dt / AB_FUEL_TIME
                 if ab_fuel <= 0.0:
                     ab_fuel, ab_locked, burner, burning = 0.0, True, False, False
                     print("afterburner overheated: cooling down", flush=True)
