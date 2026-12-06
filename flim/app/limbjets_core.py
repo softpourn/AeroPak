@@ -2970,6 +2970,7 @@ def pose(st, comp, flying):
         hz = _add(vel, _scale(up, -_dot(vel, up)))
         hs = math.sqrt(_dot(hz, hz))
         sp_all = math.sqrt(_dot(vel, vel))
+        st.rigid_sp = sp_all if flying else 0.0  # AeroPak: the rigid pose at speed reads this
         g = min(1.0, max(0.0, (sp_all - GLIDE_SPEED[0]) / (GLIDE_SPEED[1] - GLIDE_SPEED[0])))
         k = (1.0 if keys_held else (0.0 if sup is not None else g * g * (3 - 2 * g))) if flying else 0.0
         k *= 1.0 - st.flare
@@ -3816,7 +3817,14 @@ def _fire_poses(st):
         st.fp_e, st.fp_arms, st.fp_wr = 0.0, (), {}
         if eq > 0.0:
             _quarter_wrists(st, eq)
+        try:
+            _rigid_arms(st, dt)
+        except Exception as e_:
+            if "rigid" not in st.errors:
+                st.errors.add("rigid")
+                log.info(f"rigid pose failed {e_!r}")
         return
+    st.rigid_w = 0.0
     fr = _cam_frame()
     hs = _arm_handles(st)
     if fr is None or not hs:
@@ -3837,6 +3845,44 @@ def _fire_poses(st):
     st.fp_e, st.fp_arms, st.fp_wr = e, tuple(T), wrs
     if eq > 0.0:
         _quarter_wrists(st, eq)
+RIGID_SPEED = (45.0, 200.0)  # AeroPak: m/s where the body starts to stiffen, and where it is fully rigid
+RIGID_EASE = 0.35
+HIP_JOINTS = ("player01_l_leg_HipSHJnt", "player01_r_leg_HipSHJnt")
+def _rigid_arms(st, dt):
+    """AeroPak: the faster you fly, the stiffer the body: at top speed the arms lie pinned along your sides,
+    palms in (jetpack look only)."""
+    sp = getattr(st, "rigid_sp", 0.0) if (getattr(st, "want", False) or _flag.get("want")) else 0.0
+    lo, hi = RIGID_SPEED
+    tgt = 0.0 if jetpack_style() is False else min(1.0, max(0.0, (sp - lo) / (hi - lo)))
+    w = getattr(st, "rigid_w", 0.0)
+    w += (tgt - w) * (1.0 - math.exp(-dt / RIGID_EASE))
+    st.rigid_w = w = 0.0 if (tgt == 0.0 and w < 0.01) else w
+    if w <= 0.0:
+        return
+    hs = _arm_handles(st)
+    ch = _chest(st)
+    if not hs or not ch:
+        return
+    hips = getattr(st, "hip_h", None)
+    if not hips or not all(_node_matrix(h_) for h_ in hips):
+        f_, _ = find_by_walk(player_root(getattr(st, "component", None)), list(HIP_JOINTS))
+        hips = st.hip_h = [f_.get(n) for n in HIP_JOINTS] if all(f_.get(n) for n in HIP_JOINTS) else None
+    if not hips:
+        return
+    C = _abs_pos(ch)
+    hl, hr = _abs_pos(hips[0]), _abs_pos(hips[1])
+    down, n_ = _norm(_add(_scale(_add(hl, hr), 0.5), _scale(C, -1.0)))
+    if n_ < 1e-3:
+        return
+    e = w * w * (3 - 2 * w)
+    for sd in "lr":
+        o_, no_ = _norm(_add(_abs_pos(hs[sd][1]), _scale(C, -1.0)))
+        if no_ < 1e-3:
+            continue
+        o_, _ = _norm(_add(o_, _scale(down, -_dot(o_, down))))
+        up_d = _norm(_add(down, _scale(o_, 0.10)))[0]
+        fore_d = _norm(_add(down, _scale(o_, 0.03)))[0]
+        _solve_arm(st, hs[sd], (up_d, fore_d, down, _scale(o_, -1.0)), e)
 def _quarter_arms(st, dt):
     thr = _throttle()
     tgt = 0.0
