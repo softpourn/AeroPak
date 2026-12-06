@@ -464,7 +464,6 @@ class HazardFx:
         threading.Thread(target=self._scan, daemon=True).start()
     def _scan(self):
         import re as _re
-        import pymem.pattern
         import struct as _st
         try:
             exe = pymem.process.module_from_name(pm.process_handle, "NMS.exe").filename
@@ -477,7 +476,7 @@ class HazardFx:
                     raise ValueError(f"{name} isn't in {mx.name}")
                 vals.append(int(m.group(1)) if kind == "i" else float(m.group(1)))
             pat = _st.pack("<" + "".join(k for _, k in self.US_FIELDS), *vals)
-            hits = pymem.pattern.pattern_scan_all(pm.process_handle, _re.escape(pat), return_multiple=True) or []
+            hits = list(speedfx._scan(pm.process_handle, pat))  # skips regions it can't read (pymem's timed out)
             found = [h + 20 for h in hits]
             self.addrs = self.addrs + found
             print(f"hazard screen effects: found the game's option ({len(found)} cop{'y' if len(found) == 1 else 'ies'})"
