@@ -1367,6 +1367,49 @@ class _XInputState(ctypes.Structure):
     ]
 
 
+class _SpaceHold:
+    """Holds Space with a synthetic scancode key-down while flying (as Fly Like Iron Man does) so
+    the game stays in its jetpack state and stops applying walk/gravity physics over our velocity."""
+    SCAN_SPACE = 0x39
+
+    def __init__(self):
+        self.held = False
+        self.pressed_at = 0.0
+        self._user32 = None
+        if os.name == "nt":
+            try:
+                self._user32 = ctypes.windll.user32
+            except Exception:
+                self._user32 = None
+
+    def _send(self, up: bool) -> None:
+        if not self._user32:
+            return
+        class _KI(ctypes.Structure):
+            _fields_ = [("wVk", ctypes.c_ushort), ("wScan", ctypes.c_ushort), ("dwFlags", ctypes.c_ulong),
+                        ("time", ctypes.c_ulong), ("dwExtraInfo", ctypes.c_size_t)]
+        class _U(ctypes.Union):
+            _fields_ = [("ki", _KI), ("pad", ctypes.c_byte * 32)]
+        class _IN(ctypes.Structure):
+            _fields_ = [("type", ctypes.c_ulong), ("u", _U)]
+        flags = 0x0008 | (0x0002 if up else 0)  # KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP
+        inp = _IN(type=1)
+        inp.u.ki = _KI(0, self.SCAN_SPACE, flags, 0, 0)
+        try:
+            self._user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_IN))
+        except Exception:
+            pass
+
+    def press(self, now: float) -> None:
+        self._send(False)
+        self.held, self.pressed_at = True, now
+
+    def release(self) -> None:
+        if self.held:
+            self._send(True)
+        self.held = False
+
+
 class _InputPoller:
     XINPUT_GAMEPAD_A = 0x1000
     XINPUT_GAMEPAD_B = 0x2000
@@ -1478,6 +1521,7 @@ class AeroSkimRuntimeState:
     pre_drift_speed: float = 0.0
     ground_pitch_deg: float = ${fmt(config.activeFlightGroundPitchDeg, 1)}
     double_tap_window: float = ${fmt(config.doubleTapWindow)}
+    hold_space_in_flight: bool = True
     invert_y: bool = ${config.mirrorShipInvertY ? 'True' : 'False'}
     normal_jetpack_until_toggle: bool = ${config.normalJetpackUntilToggle ? 'True' : 'False'}
     auto_entry_brake: bool = ${config.autoEntryBrakeEnabled ? 'True' : 'False'}
@@ -1514,6 +1558,8 @@ class AeroSkimFlightMod(Mod):
         self._last_frame_time = time.perf_counter()
         self._flight_on_since = 0.0
         self._prev_jump = False
+        self._space_hold = _SpaceHold()
+        self._hold_tap_t = 0.0
         self._prev_f8 = False
         self._prev_f7 = False
         self._prev_f5 = False
@@ -1986,11 +2032,15 @@ class AeroSkimFlightMod(Mod):
             if hasattr(cam_rb, "CenterStartTime"):
                 cam_rb.CenterStartTime = 30.0
         self._sustain_jetpack_fuel(player_globals, player_ptr)
-        print("[AeroSkim] Flight ENGAGED")
+        if self.state.hold_space_in_flight:
+            self._space_hold.press(now)
+        self._hold_tap_t = 0.0
+        print(f"[AeroSkim] Flight ENGAGED (holding Space={self._space_hold.held})")
 
     def _disengage_flight(self, reset_vel: bool = False):
         was_on = self.state.ship_flight_mode
         self.state.ship_flight_mode = False
+        self._space_hold.release()
         self.state.hover_charge = 0.0
         self.state.was_charging = False
         self.state.is_drifting = False
@@ -2330,7 +2380,18 @@ class AeroSkimFlightMod(Mod):
 
 
         jump_now = inp["jump"]
-        if jump_now and not self._prev_jump:
+        if self.state.ship_flight_mode and self._space_hold.held:
+            # We hold Space ourselves, so a player tap shows up as the key going UP on release.
+            if not jump_now and now - self._space_hold.pressed_at > 0.12:
+                if self._hold_tap_t and now - self._hold_tap_t <= self.state.double_tap_window:
+                    self._hold_tap_t = 0.0
+                    self._disengage_flight(reset_vel=False)
+                else:
+                    self._hold_tap_t = now
+                    self._space_hold.press(now)
+            self._prev_jump = True
+            jump_now = True
+        elif jump_now and not self._prev_jump:
             if not is_grounded and (now - self._last_jump_down) <= self.state.double_tap_window:
                 if self.state.ship_flight_mode:
                     self._disengage_flight(reset_vel=False)

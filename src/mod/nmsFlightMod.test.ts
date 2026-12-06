@@ -28,6 +28,8 @@ test('generatePyMhfRuntimePy includes FLIM RTTI, Refinder, WaterSpeed, Steer, an
   assert.match(py, /def _slerp_dir\(/);
   assert.match(py, /cam_rb\.CenterStartTime = 30\.0/);
   assert.match(py, /@nms\.cGcPlayer\.Update\.after/);
+  assert.match(py, /class _SpaceHold/);
+  assert.match(py, /self._space_hold.press\(now\)/);
   // Ensure old broken 1MB cross-section chunk reader pattern is not present
   assert.doesNotMatch(py, /range\(0, size, 0x100000\)/);
 });
