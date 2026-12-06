@@ -1367,7 +1367,7 @@ class _InputPoller:
     VK_F = 0x46
     VK_F5 = 0x74
     VK_F6 = 0x75
-    VK_F7 = 0x76
+    VK_HOME = 0x24
     VK_F8 = 0x77
 
     def __init__(self):
@@ -1404,7 +1404,7 @@ class _InputPoller:
         out = {
             "jump": self.key_down(self.VK_SPACE),
             "toggle_key": self.key_down(self.VK_F8),
-            "diag_key": self.key_down(self.VK_F7),
+            "diag_key": self.key_down(self.VK_HOME),
             "preset_cycle": self.key_down(self.VK_F5),
             "pose_cycle": self.key_down(self.VK_F6),
             "boost": self.key_down(self.VK_SHIFT) or self.key_down(self.VK_B),
@@ -2143,7 +2143,7 @@ class AeroSkimFlightMod(Mod):
             self.state.allow_experimental_facing_write = not self.state.allow_experimental_facing_write
             print(f"[AeroSkim] Experimental facing write -> {self.state.allow_experimental_facing_write}")
 
-        @gui_button("Print Runtime Diagnostics (F7)")
+        @gui_button("Print Runtime Diagnostics (Home)")
         def gui_print_diagnostics(self):
             self.print_diagnostics()
 
@@ -2217,8 +2217,8 @@ class AeroSkimFlightMod(Mod):
         player_globals, camera_globals = self._resolve_globals()
         player_ptr = self._resolve_player_ptr()
 
-        # F7 diagnostics must work even while the player has not been found yet.
-        diag_now = self._input.key_down(self._input.VK_F7)
+        # Home-key diagnostics must work even while the player has not been found yet.
+        diag_now = self._input.key_down(self._input.VK_HOME)
         if diag_now and not self._prev_f7:
             self.print_diagnostics()
         self._prev_f7 = diag_now
