@@ -2862,19 +2862,20 @@ Option A — Windows 1-Click Self-Contained Deployer (${folderName}_Deploy.bat):
   2. Backs up your %APPDATA%\\HelloGames\\NMS saves & GCMODSETTINGS.MXML.
   3. Installs ${folderName}.lua -> <AMUMSS>\\ModScript\\.
   4. Installs AeroSkimFlight.py + aero_skim_settings.json -> <pyMHF>\\Mods\\.
-  5. Installs ${folderName}\\ runtime settings into GAMEDATA\\MODS\\${folderName}\\.
+  5. Installs ${folderName}\\ (GLOBALS\\*.EXML + runtime settings) into GAMEDATA\\MODS\\${folderName}\\.
   6. Sets DisableAllMods to false in GCMODSETTINGS.MXML and offers to run BUILDMOD.bat.
 
-Option B — Manual AMUMSS Conflict-Free Build (Required for MXML Merging):
+Option B — Manual AMUMSS Build (only to merge with other mods that edit the same globals):
 1. Place AMUMSS_Script/${folderName}.lua into <Your AMUMSS>\\ModScript\\
 2. Double-click BUILDMOD.bat and press Y when prompted to install.
 3. Confirm the compiled mod folder exists at:
      <Your NMS Install>\\GAMEDATA\\MODS\\${folderName}\\
 
 Note on MXML_Templates_Reference/:
-  Partial MXML templates are placed in MXML_Templates_Reference/ for inspection
-  only. Never copy partial .MXML snippets raw into GAMEDATA\\MODS\\ because NMS
-  5.50+ requires AMUMSS-merged .EXML/.MBIN outputs rather than raw partial XML.
+  The player and camera globals ship ready to load as partial EXML files in
+  ${folderName}\\GLOBALS\\ (NMS 5.50+ reads loose partial EXML from GAMEDATA\\MODS\\).
+  MXML_Templates_Reference/ holds the same snippets plus unused entity/menu
+  experiments for inspection only; do not copy those into GAMEDATA\\MODS\\.
 
 =====================================================================
 2. ENABLING LIVE VECTOR FLIGHT & QUICK-MENU PRESETS (pyMHF + NMS.py)
@@ -4123,6 +4124,10 @@ function buildArchiveZip(
     modFolder.file('aero_skim_settings.schema.json', generateSettingsSchemaJson());
     modFolder.file('CONTROLLER_SHIP_PIGGYBACK.txt', generateControllerBridgeGuide(config, presets));
     modFolder.file('README_VORTEX.txt', generateVortexReadme(config));
+    // NMS 5.50+ loads loose partial EXML globals straight from GAMEDATA/MODS/<mod>/ (same layout as
+    // current mods such as "Must Go Faster" for 6.45): only the listed properties are overridden.
+    modFolder.file('GLOBALS/GCPLAYERGLOBALS.GLOBAL.EXML', generatePlayerGlobalsMxml(config));
+    modFolder.file('GLOBALS/GCCAMERAGLOBALS.GLOBAL.EXML', generateCameraGlobalsMxml(config));
   }
 
   // Keep partial MXML snippets in MXML_Templates_Reference/ so Vortex/manual drop never overwrites full vanilla tables
@@ -4562,7 +4567,8 @@ try {
     if (Test-Path -LiteralPath $buildBat) {
       $shouldRun = $RunAmumss
       if (-not $shouldRun -and -not $NonInteractive) {
-        $yn = Read-Host 'Launch AMUMSS BUILDMOD.bat now to compile & merge into GAMEDATA\\MODS? (Y/N)'
+        Write-Host '[INFO] Globals are already installed as loose EXML; an AMUMSS build is only needed to merge with other mods that edit the same globals.' -ForegroundColor Cyan
+        $yn = Read-Host 'Launch AMUMSS BUILDMOD.bat anyway? (Y/N, default N)'
         $shouldRun = ($yn -match '^[Yy]')
       }
       if ($shouldRun) {

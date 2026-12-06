@@ -121,6 +121,8 @@ test('buildDeployBatText embeds valid ZIP archive with launcher, runtime, AMUMSS
   for (const expected of [
     'AeroSkimJetpack/info.json',
     'AeroSkimJetpack/aero_skim_settings.json',
+    'AeroSkimJetpack/GLOBALS/GCPLAYERGLOBALS.GLOBAL.EXML',
+    'AeroSkimJetpack/GLOBALS/GCCAMERAGLOBALS.GLOBAL.EXML',
     'pyMHF_Mods/AeroSkimFlight.py',
     'pyMHF_Mods/aero_skim_settings.json',
     'Launcher/run_aeroskim_nmspy.py',
