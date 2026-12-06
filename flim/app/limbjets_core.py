@@ -3898,8 +3898,11 @@ def _rigid_arms(st, dt):
             if no_ < 1e-3:
                 continue
             o_, _ = _norm(_add(o_, _scale(down, -_dot(o_, down))))
-            arm_d = _norm(_add(_scale(o_, 0.85), _scale(down, -0.25)))[0]
-            _solve_arm(st, hs[sd], (arm_d, arm_d, arm_d, _scale(down, 1.0)), eb)
+            # a skydiver's relaxed spread: upper arms out about 50 deg from the body, elbows bent, forearms
+            # angled back up toward the head
+            up_d = _norm(_add(_scale(o_, 0.65), _scale(down, 0.55)))[0]
+            fore_d = _norm(_add(_scale(o_, 0.35), _scale(down, -0.55)))[0]
+            _solve_arm(st, hs[sd], (up_d, fore_d, fore_d, _scale(down, 1.0)), eb * AIRBRAKE_ARMS)
         _rigid_legs(st, C, hl, hr, down, eb, spread=AIRBRAKE_SPREAD)
         return
     for sd in "lr":
@@ -3979,7 +3982,8 @@ def _point_joint(st, j, PW, child, tdir, w):
     return W2
 AIRBRAKE_MIN = 8.0     # AeroPak: m/s below which braking no longer spreads you out
 AIRBRAKE_EASE = 0.25
-AIRBRAKE_SPREAD = 0.55  # how wide the legs open for the air brake
+AIRBRAKE_SPREAD = 0.28  # how wide the legs open for the air brake
+AIRBRAKE_ARMS = 0.85    # how far toward the spread the arms go
 def _rigid_legs(st, C, hl, hr, down, e, spread=-0.08):
     """AeroPak: at speed the legs straighten along the body, feet together, toes pointed."""
     lh = getattr(st, "leg_h", None)
