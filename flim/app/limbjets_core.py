@@ -3863,10 +3863,17 @@ def _rigid_arms(st, dt):
     sp = getattr(st, "rigid_sp", 0.0) if (getattr(st, "want", False) or _flag.get("want")) else 0.0
     lo, hi = RIGID_SPEED
     tgt = 0.0 if jetpack_style() is False else min(1.0, max(0.0, (sp - lo) / (hi - lo)))
+    thr_b = _throttle()
+    brk = bool(thr_b is not None and thr_b[4] & THR_BRAKING) and sp > AIRBRAKE_MIN and jetpack_style() is not False
+    bw = getattr(st, "brake_pose_w", 0.0)
+    bw += ((1.0 if brk else 0.0) - bw) * (1.0 - math.exp(-dt / AIRBRAKE_EASE))
+    st.brake_pose_w = bw = 0.0 if (not brk and bw < 0.01) else bw
+    if bw > 0.0:
+        tgt = tgt * (1.0 - bw)
     w = getattr(st, "rigid_w", 0.0)
     w += (tgt - w) * (1.0 - math.exp(-dt / RIGID_EASE))
     st.rigid_w = w = 0.0 if (tgt == 0.0 and w < 0.01) else w
-    if w <= 0.0:
+    if w <= 0.0 and bw <= 0.0:
         return
     hs = _arm_handles(st)
     ch = _chest(st)
@@ -3884,6 +3891,17 @@ def _rigid_arms(st, dt):
     if n_ < 1e-3:
         return
     e = w * w * (3 - 2 * w)
+    if bw > e:  # AeroPak: air brake: arms and legs spread out as you slow down
+        eb = bw * bw * (3 - 2 * bw)
+        for sd in "lr":
+            o_, no_ = _norm(_add(_abs_pos(hs[sd][1]), _scale(C, -1.0)))
+            if no_ < 1e-3:
+                continue
+            o_, _ = _norm(_add(o_, _scale(down, -_dot(o_, down))))
+            arm_d = _norm(_add(_scale(o_, 0.85), _scale(down, -0.25)))[0]
+            _solve_arm(st, hs[sd], (arm_d, arm_d, arm_d, _scale(down, 1.0)), eb)
+        _rigid_legs(st, C, hl, hr, down, eb, spread=AIRBRAKE_SPREAD)
+        return
     for sd in "lr":
         o_, no_ = _norm(_add(_abs_pos(hs[sd][1]), _scale(C, -1.0)))
         if no_ < 1e-3:
@@ -3959,7 +3977,10 @@ def _point_joint(st, j, PW, child, tdir, w):
     _set_local(j, ctypes.addressof(out))
     last[j] = list(out)
     return W2
-def _rigid_legs(st, C, hl, hr, down, e):
+AIRBRAKE_MIN = 8.0     # AeroPak: m/s below which braking no longer spreads you out
+AIRBRAKE_EASE = 0.25
+AIRBRAKE_SPREAD = 0.55  # how wide the legs open for the air brake
+def _rigid_legs(st, C, hl, hr, down, e, spread=-0.08):
     """AeroPak: at speed the legs straighten along the body, feet together, toes pointed."""
     lh = getattr(st, "leg_h", None)
     if not lh or not all(_node_matrix(h_) for sd in "lr" for h_ in lh[sd]):
@@ -3985,7 +4006,8 @@ def _rigid_legs(st, C, hl, hr, down, e):
         for i in (0, 1):
             dv = _add(P[i + 1], _scale(P[i], -1.0))
             leg_len += math.sqrt(_dot(dv, dv))
-        foot = _add(_add(mid, _scale(down, leg_len)), _scale(_add(hp, _scale(mid, -1.0)), 0.12))
+        side_, _ = _norm(_add(hp, _scale(mid, -1.0)))
+        foot = _add(_add(hp, _scale(down, leg_len)), _scale(side_, leg_len * spread))
         tdir = _norm(_add(foot, _scale(hp, -1.0)))[0]
         Wh = _point_joint(st, hip, PW, knee, tdir, e)
         if Wh is None:
