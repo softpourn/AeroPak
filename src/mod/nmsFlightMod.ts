@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { EXTERNAL_SCRIPTS } from './externalScripts.generated';
 
 export type FuelMode = 'infinite' | 'high-capacity' | 'balanced';
 export type FlightPose = 'iron-man' | 'superman';
@@ -1367,6 +1368,46 @@ class _XInputState(ctypes.Structure):
     ]
 
 
+class _Bridge:
+    """Shared memory with the external AeroSkim flight process (Suit). The in-game side finds the
+    pointers (survives game updates without hard-coded addresses) and publishes them each frame;
+    the external process does the flying. Layout must match aeroskim_flight.py."""
+    TAG = "AeroSkimBridge_v1"
+    SIZE = 256
+    HEAD = struct.Struct("<4sIQdQQQii3f3f3f3f3f")
+    EXT = struct.Struct("<dii")
+    EXT_OFF = 192
+
+    def __init__(self):
+        self.mm = None
+        self.seq = 0
+        try:
+            import mmap
+            self.mm = mmap.mmap(-1, self.SIZE, tagname=self.TAG)
+        except Exception as exc:
+            print(f"[AeroSkim] Bridge unavailable ({exc}); external Suit disabled")
+
+    def publish(self, player, vel, comp, char_state, flags, up, fwd, right, cam_up, pos):
+        if self.mm is None:
+            return
+        self.seq += 1
+        try:
+            self.HEAD.pack_into(self.mm, 0, b"AERO", 1, self.seq, time.time(), player or 0, vel or 0,
+                                comp or 0, int(char_state), int(flags), *up, *fwd, *right, *cam_up, *pos)
+        except Exception:
+            pass
+
+    def external(self):
+        """Returns (alive, flying) from the external process' heartbeat block."""
+        if self.mm is None:
+            return False, False
+        try:
+            t, flying, _ = self.EXT.unpack_from(self.mm, self.EXT_OFF)
+        except Exception:
+            return False, False
+        return t > 0.0 and abs(time.time() - t) < 1.5, bool(flying)
+
+
 class _SpaceHold:
     """Holds Space with a synthetic scancode key-down while flying (as Fly Like Iron Man does) so
     the game stays in its jetpack state and stops applying walk/gravity physics over our velocity."""
@@ -1560,6 +1601,8 @@ class AeroSkimFlightMod(Mod):
         self._prev_jump = False
         self._space_hold = _SpaceHold()
         self._hold_tap_t = 0.0
+        self._bridge = _Bridge()
+        self._ext_alive = False
         self._prev_f8 = False
         self._prev_f7 = False
         self._prev_f5 = False
@@ -1929,43 +1972,73 @@ class AeroSkimFlightMod(Mod):
             return None
         return r, u, (-b[0], -b[1], -b[2]), p
 
+    def _cam_near_player(self, parsed) -> bool:
+        pp = self._player_ptr
+        if not pp:
+            return True
+        pos = self._mem.vec3(pp + 0x360)
+        if pos is None:
+            return True
+        cp = parsed[3]
+        return _vlen((cp[0] - pos[0], cp[1] - pos[1], cp[2] - pos[2])) < 60.0
+
     def _try_cam_mgr(self, mgr: int):
         for mat_off in (0x130, 0x120, 0x140, 0x110, 0x150, 0x100, 0x160):
-            if self._mem.is_readable(mgr + mat_off, 64):
-                parsed = self._parse_cam_mat(ctypes.string_at(mgr + mat_off, 64))
-                if parsed is not None:
-                    self._cam_mat_ptr = mgr + mat_off
-                    return parsed
+            raw = self._mem.read_bytes_safe(mgr + mat_off, 64)
+            if not raw or len(raw) != 64:
+                continue
+            parsed = self._parse_cam_mat(raw)
+            if parsed is not None and self._cam_near_player(parsed):
+                self._cam_mat_ptr = mgr + mat_off
+                print(f"[AeroSkim] Camera matrix found at mgr+{hex(mat_off)} ({hex(mgr)})")
+                return parsed
         return None
 
     def _resolve_cam_axes(self, now: float):
-        if self._cam_mat_ptr and self._mem.is_readable(self._cam_mat_ptr, 64):
-            parsed = self._parse_cam_mat(ctypes.string_at(self._cam_mat_ptr, 64))
+        if self._cam_mat_ptr:
+            raw = self._mem.read_bytes_safe(self._cam_mat_ptr, 64)
+            parsed = self._parse_cam_mat(raw) if raw and len(raw) == 64 else None
             if parsed is not None:
                 return parsed
             self._cam_mat_ptr = 0
 
         if now < self._cam_scan_next or not HAS_PYMHF or gameData is None:
             return None
-        self._cam_scan_next = now + 2.0
+        self._cam_scan_next = now + 5.0
         try:
             data_base = self._app_data_addr()
             if not data_base:
                 return None
-            cam_vts = set(self._rtti.vtables_for("cGcCameraManager"))
-            if not cam_vts:
-                return None
-            # Check FLIM known cGcCameraManager offset first (0x92CD50)
-            if self._mem.u64(data_base + 0x92CD50) in cam_vts:
-                res = self._try_cam_mgr(data_base + 0x92CD50)
-                if res is not None:
-                    return res
-            # Broad scan across cGcApplication::Data (0x500000..0xF00000)
-            for off in range(0x500000, 0xF00000, 8):
-                if self._mem.u64(data_base + off) in cam_vts:
-                    res = self._try_cam_mgr(data_base + off)
-                    if res is not None:
-                        return res
+            # FLIM (build 185034): player at Data+0x72CDE0, cGcCameraManager at Data+0x92CD50.
+            # Shift the camera offset by however far the player moved in this build, then try a
+            # small band around both guesses. No RTTI needed: the matrix must be orthonormal and
+            # sit near the player.
+            guesses = [0x92CD50]
+            if self._player_ptr and data_base < self._player_ptr < data_base + 0x2000000:
+                shift = (self._player_ptr - data_base) - 0x72CDE0
+                if shift:
+                    guesses.insert(0, 0x92CD50 + shift)
+            base_lo, base_hi = self._mem.module_bounds()
+            band = 0x4000
+            for g in guesses:
+                lo = data_base + g - band
+                blob = self._mem.read_bytes_safe(lo, 2 * band + 0x200)
+                if not blob or len(blob) != 2 * band + 0x200:
+                    continue
+                qs = struct.unpack_from("<%dQ" % (2 * band // 8), blob)
+                centre = band // 8
+                order = [centre] + [i for k in range(1, centre) for i in (centre + k, centre - k)]
+                for i in order:
+                    vt = qs[i]
+                    if not vt or not (base_lo and base_lo <= vt < base_hi):
+                        continue
+                    for mat_off in (0x130, 0x120, 0x140, 0x110, 0x150, 0x100, 0x160):
+                        o = i * 8 + mat_off
+                        parsed = self._parse_cam_mat(blob[o:o + 64])
+                        if parsed is not None and self._cam_near_player(parsed):
+                            self._cam_mat_ptr = lo + o
+                            print(f"[AeroSkim] Camera matrix found at Data+{hex(lo + i * 8 - data_base)}+{hex(mat_off)}")
+                            return parsed
         except Exception:
             pass
         return None
@@ -2344,6 +2417,7 @@ class AeroSkimFlightMod(Mod):
                 f"cockpit={self._in_cockpit} flight={'ON' if self.state.ship_flight_mode else 'OFF'} "
                 f"char_state={self._read_char_state(player_ptr)} space_presses={self._hb_space} "
                 f"vel_ptr={hex(self._vel_ptr)} comp={hex(self._comp_ptr)} verified={self._comp_verified} "
+                f"cam={'OK' if self._cam_mat_ptr else 'NONE'} suit={'ON' if self._ext_alive else 'OFF'} "
                 f"vel={self._mem.vec3(self._vel_ptr) if self._vel_ptr else None}"
             )
             self._hb_last = now
@@ -2374,6 +2448,32 @@ class AeroSkimFlightMod(Mod):
             self._last_cs_logged = char_state
             print(f"[AeroSkim] char_state -> {char_state} (comp={hex(self._comp_ptr)} verified={self._comp_verified})")
         in_space = state_trusted and char_state == SPACE_STATE
+
+        # Publish pointers + camera for the external Suit flight process; stand down if it runs.
+        cam_now = self._resolve_cam_axes(now)
+        planet_up_now = self._read_planet_up(player_ptr)
+        if cam_now is not None:
+            c_right, c_up, c_fwd, _ = cam_now
+        else:
+            c_right, c_up, c_fwd = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+        flags = (
+            (1 if state_trusted else 0)
+            | (2 if is_paused else 0)
+            | (4 if has_focus else 0)
+            | (8 if self._in_cockpit else 0)
+            | (16 if cam_now is not None else 0)
+        )
+        pos_now = self._mem.vec3(player_ptr + 0x360) or (0.0, 0.0, 0.0)
+        self._bridge.publish(player_ptr, vel_ptr, self._comp_ptr, char_state, flags,
+                             planet_up_now, c_fwd, c_right, c_up, pos_now)
+        ext_alive, _ext_flying = self._bridge.external()
+        if ext_alive != self._ext_alive:
+            self._ext_alive = ext_alive
+            print(f"[AeroSkim] External Suit flight {'connected: in-game flight stands down' if ext_alive else 'disconnected'}")
+        if ext_alive:
+            if self.state.ship_flight_mode:
+                self._disengage_flight(reset_vel=False)
+            return
 
         if not self._logged_ready and player_ptr and (vel_ptr or player_globals is not None):
             self._logged_ready = True
@@ -3731,6 +3831,56 @@ if __name__ == "__main__":
 `;
 }
 
+const SUIT_PRESET_KEYS: Record<string, string> = {
+  'balanced-ship-skip': 'cruiser',
+  'interplanetary-supersonic': 'interplanetary',
+  'precision-explorer': 'explorer',
+  custom: 'custom',
+};
+
+/** Settings for the external Suit flight process (aeroskim_suit.default.json). */
+export function generateSuitDefaultsJson(
+  config: FlightModConfig,
+  presets: FlightPreset[] = FLIGHT_PRESETS,
+): string {
+  const out: Record<string, unknown> = {};
+  for (const preset of presets) {
+    const p = { ...config, ...preset.config };
+    const cruise = p.rocketBootsMaxSpeed;
+    out[SUIT_PRESET_KEYS[preset.id] ?? preset.id] = {
+      name: preset.name,
+      cruise_speed: cruise,
+      boost_speed: Math.round(cruise * 1.8),
+      space_speed: p.interplanetarySupersonic ? p.interplanetaryMaxSpeed : Math.round(cruise * 3),
+      accel: p.forwardThrust,
+      brake: p.airBrake,
+      hover_drag: 2.5,
+      climb_speed: Math.round(p.verticalLift * 0.5),
+      strafe_speed: 14,
+      sonic_threshold: p.sonicBoomThreshold,
+      turn_grip: 3.0,
+    };
+  }
+  const first = Object.keys(out)[0] ?? 'cruiser';
+  return `${JSON.stringify(
+    {
+      active_preset: first,
+      presets: out,
+      options: {
+        hold_space: true,
+        infinite_fuel: config.fuelMode === 'infinite',
+        invert_pitch: config.mirrorShipInvertY,
+        double_tap_window: config.doubleTapWindow,
+        pitch_angle_deg: 30,
+        sonic_kick: 40,
+        auto_land: true,
+      },
+    },
+    null,
+    2,
+  )}\n`;
+}
+
 export function generateStartFlightBat(config: FlightModConfig): string {
   const folderName = config.modName.replace(/[^a-zA-Z0-9_-]/g, '') || 'AeroSkimJetpack';
   return `@echo off
@@ -3800,6 +3950,15 @@ if defined AEROSKIM_LEGACY_LAUNCHER (
   %PYEXE% -u "%LAUNCHER%" %*
   goto :done
 )
+rem External AeroSkim Suit (flight process + Suit Control window), like Fly Like Iron Man.
+rem Set AEROSKIM_NO_SUIT=1 to fly with the in-game runtime only.
+set "SUIT=%AEROSKIM_HOME%AeroSkimSuit"
+if defined AEROSKIM_NO_SUIT goto :launch_game
+if not exist "%SUIT%\\aeroskim_flight.py" goto :launch_game
+echo [INFO] Starting AeroSkim Suit: flight process + Suit Control window
+start "AeroSkim Suit - flight" /min %PYEXE% -u "%SUIT%\\aeroskim_flight.py"
+start "AeroSkim Suit Control" /min %PYEXE% "%SUIT%\\aeroskim_suit.py"
+:launch_game
 echo [INFO] First run: when asked for the mod directory, choose %APPDATA%\\pymhf\\Mods
 %PYEXE% -m pymhf run nmspy
 goto :done
@@ -4146,6 +4305,11 @@ def main():
                 open(os.path.join(pymhf_root, "run_aeroskim_nmspy.py"), "wb").write(files[RUN_NMSPY_REL])
             if START_BAT_REL in files:
                 open(os.path.join(pymhf_root, "Start_AeroSkim_Flight.bat"), "wb").write(files[START_BAT_REL])
+            for rel, data in files.items():
+                if rel.startswith("AeroSkimSuit/") and not rel.endswith("/"):
+                    dest = os.path.join(pymhf_root, *rel.split("/"))
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    open(dest, "wb").write(data)
             print(f"  [OK] Installed pyMHF runtime + launcher -> {py_dest}")
 
     if not (nms_dir and amumss_dir and pymhf_mods):
@@ -4242,6 +4406,13 @@ function buildArchiveZip(
     launcherFolder.file('run_aeroskim_nmspy.py', generateRunNmspyPy(config));
   }
   zip.file('Start_AeroSkim_Flight.bat', generateStartFlightBat(config).replace(/\r?\n/g, '\r\n'));
+
+  // External Suit: flight process + Suit Control window (installed to <pyMHF>/AeroSkimSuit/)
+  const suitFolder = zip.folder('AeroSkimSuit');
+  if (suitFolder) {
+    for (const [name, text] of Object.entries(EXTERNAL_SCRIPTS)) suitFolder.file(name, text);
+    suitFolder.file('aeroskim_suit.default.json', generateSuitDefaultsJson(config, presets));
+  }
 
   // Include AMUMSS .lua in root and AMUMSS_Script/ for conflict-free merging
   zip.file(`${folderName}.lua`, generateAmumssLua(config, presets));
@@ -4616,6 +4787,14 @@ try {
         Copy-Item -LiteralPath $startBatSrc -Destination (Join-Path $pyRoot 'Start_AeroSkim_Flight.bat') -Force
         Copy-Item -LiteralPath $startBatSrc -Destination (Join-Path $BatDir 'Start_AeroSkim_Flight.bat') -Force
       }
+      $suitSrc = Join-Path $extractDir 'AeroSkimSuit'
+      if (Test-Path -LiteralPath $suitSrc) {
+        foreach ($suitDst in @((Join-Path $pyRoot 'AeroSkimSuit'), (Join-Path $BatDir 'AeroSkimSuit'))) {
+          New-Item -ItemType Directory -Force -Path $suitDst | Out-Null
+          Copy-Item -Path (Join-Path $suitSrc '*') -Destination $suitDst -Recurse -Force
+        }
+        Write-Host "[OK] Installed AeroSkim Suit (flight process + Suit Control) -> $pyRoot\\AeroSkimSuit" -ForegroundColor Green
+      }
       Write-Host "[OK] Installed pyMHF runtime & Start_AeroSkim_Flight.bat -> $pyRoot" -ForegroundColor Green
     }
   } else {
@@ -4631,6 +4810,12 @@ try {
       }
       if (Test-Path -LiteralPath $startBatSrc) {
         Copy-Item -LiteralPath $startBatSrc -Destination (Join-Path $BatDir 'Start_AeroSkim_Flight.bat') -Force
+      }
+      $suitSrc = Join-Path $extractDir 'AeroSkimSuit'
+      if (Test-Path -LiteralPath $suitSrc) {
+        $suitDst = Join-Path $BatDir 'AeroSkimSuit'
+        New-Item -ItemType Directory -Force -Path $suitDst | Out-Null
+        Copy-Item -Path (Join-Path $suitSrc '*') -Destination $suitDst -Recurse -Force
       }
       Write-Host "[OK] Created portable Start_AeroSkim_Flight.bat & Mods\\ right next to deployer!" -ForegroundColor Green
     }

@@ -11,6 +11,7 @@ import {
   generatePyMhfRuntimePy,
   generateRunNmspyPy,
   generateStartFlightBat,
+  generateSuitDefaultsJson,
   generateUserSettingsJson,
   parseImportedPresetsJson,
   parseImportedSettingsJson,
@@ -139,4 +140,40 @@ test('buildDeployBatText embeds valid ZIP archive with launcher, runtime, AMUMSS
 
   const startBat = await zip.file('Start_AeroSkim_Flight.bat')!.async('string');
   assert.ok(startBat.includes('\r\n'), 'Start_AeroSkim_Flight.bat should use CRLF endings');
+});
+
+test('external Suit scripts are embedded, shipped and share the bridge layout', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const { EXTERNAL_SCRIPTS } = await import('./externalScripts.generated');
+  const dir = new URL('./external/', import.meta.url);
+  const pyFiles = readdirSync(dir).filter((f: string) => f.endsWith('.py')).sort();
+  assert.deepEqual(Object.keys(EXTERNAL_SCRIPTS).sort(), pyFiles);
+  for (const f of pyFiles) {
+    assert.equal(EXTERNAL_SCRIPTS[f], readFileSync(new URL(f, dir), 'utf8'), `${f} is stale: run npm run embed`);
+  }
+
+  const layout = 'struct.Struct("<4sIQdQQQii3f3f3f3f3f")';
+  const runtime = generatePyMhfRuntimePy(DEFAULT_FLIGHT_CONFIG, FLIGHT_PRESETS);
+  assert.ok(runtime.includes(layout) && runtime.includes('AeroSkimBridge_v1'));
+  for (const f of pyFiles) {
+    assert.ok(EXTERNAL_SCRIPTS[f].includes(layout), `${f} bridge layout differs from the runtime`);
+    assert.ok(EXTERNAL_SCRIPTS[f].includes('AeroSkimBridge_v1'));
+  }
+
+  const defaults = JSON.parse(generateSuitDefaultsJson(DEFAULT_FLIGHT_CONFIG, FLIGHT_PRESETS));
+  assert.deepEqual(
+    Object.values(defaults.presets).map((p: any) => p.cruise_speed),
+    [54, 96, 34, 50],
+  );
+
+  const bat = generateStartFlightBat(DEFAULT_FLIGHT_CONFIG);
+  assert.match(bat, /start "AeroSkim Suit - flight" \/min %PYEXE% -u "%SUIT%\\aeroskim_flight\.py"/);
+  assert.ok(bat.indexOf('aeroskim_flight.py') < bat.indexOf('-m pymhf run nmspy'));
+
+  const deploy = await buildDeployBatText(DEFAULT_FLIGHT_CONFIG, FLIGHT_PRESETS);
+  const b64 = deploy.split(':: __AEROSKIM_ZIP_BASE64__').pop()!.replace(/\s+/g, '');
+  const zip = await JSZip.loadAsync(Buffer.from(b64, 'base64'));
+  for (const name of ['AeroSkimSuit/aeroskim_flight.py', 'AeroSkimSuit/aeroskim_suit.py', 'AeroSkimSuit/aeroskim_suit.default.json']) {
+    assert.ok(zip.file(name), `deployer zip missing ${name}`);
+  }
 });
