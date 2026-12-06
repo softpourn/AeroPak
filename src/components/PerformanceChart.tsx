@@ -6,30 +6,41 @@ interface PerformanceChartProps {
 }
 
 export const PerformanceChart: React.FC<PerformanceChartProps> = ({ config }) => {
-  // Simulate 0 -> 10 seconds of forward jetpack boost comparing Vanilla NMS vs AeroSkim Build
+  // Simulate 0 -> 10 seconds comparing Vanilla Jetpack (5 u/s) vs Ship-Flight Surge & Base Cruise
   const steps = 20;
   const maxTime = 10;
 
-  const aeroPoints: { t: number; speed: number }[] = [];
+  const shipFlightPoints: { t: number; speed: number }[] = [];
+  const baseCruisePoints: { t: number; speed: number }[] = [];
   const vanillaPoints: { t: number; speed: number }[] = [];
 
-  let aeroV = 0;
+  let shipV = 0;
+  let baseV = 0;
   let vanV = 0;
   const dt = maxTime / steps;
 
+  const activeBaseMax = config.normalJetpackUntilToggle ? 5.0 : config.maxCruiseSpeed;
+  const activeBaseForce = config.normalJetpackUntilToggle ? 31.0 : config.forwardThrust;
+
   for (let i = 0; i <= steps; i++) {
     const t = i * dt;
+    const shipAccel = Math.max(config.rocketBootsImpulse * 0.72, config.rocketBootsMaxSpeed * 0.45);
+    shipV = Math.min(config.rocketBootsMaxSpeed, shipV + shipAccel * dt);
+
     const ignMult = t < config.ignitionTime ? config.ignitionForce / 60 : 1;
-    aeroV = Math.min(config.maxCruiseSpeed, aeroV + config.forwardThrust * 0.55 * ignMult * dt);
-    vanV = Math.min(8.5, vanV + 18 * dt);
-    aeroPoints.push({ t, speed: aeroV });
+    baseV = Math.min(activeBaseMax, baseV + activeBaseForce * 0.55 * ignMult * dt);
+
+    vanV = Math.min(5.0, vanV + 17 * dt);
+
+    shipFlightPoints.push({ t, speed: shipV });
+    baseCruisePoints.push({ t, speed: baseV });
     vanillaPoints.push({ t, speed: vanV });
   }
 
-  const maxSpeedAxis = Math.max(40, config.maxCruiseSpeed * 1.15, config.rocketBootsMaxSpeed);
+  const maxSpeedAxis = Math.max(40, config.rocketBootsMaxSpeed * 1.12, config.sonicBoomThreshold * 1.15);
   const w = 540;
   const h = 150;
-  const padL = 38;
+  const padL = 42;
   const padR = 16;
   const padT = 14;
   const padB = 24;
@@ -39,7 +50,11 @@ export const PerformanceChart: React.FC<PerformanceChartProps> = ({ config }) =>
   const toX = (t: number) => padL + (t / maxTime) * plotW;
   const toY = (v: number) => padT + plotH - (v / maxSpeedAxis) * plotH;
 
-  const aeroPath = aeroPoints
+  const shipPath = shipFlightPoints
+    .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${toX(p.t).toFixed(1)} ${toY(p.speed).toFixed(1)}`)
+    .join(' ');
+
+  const basePath = baseCruisePoints
     .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${toX(p.t).toFixed(1)} ${toY(p.speed).toFixed(1)}`)
     .join(' ');
 
@@ -58,12 +73,15 @@ export const PerformanceChart: React.FC<PerformanceChartProps> = ({ config }) =>
             Acceleration Curve &amp; Sonic Threshold
           </h3>
           <p className="text-xs text-slate-400">
-            Horizontal velocity profile over 10s continuous thrust vs vanilla jetpack baseline
+            10s thrust profile for Ship-Flight Mode vs base on-foot jetpack &amp; vanilla (5 u/s)
           </p>
         </div>
-        <div className="flex items-center gap-4 text-xs font-mono">
-          <span className="text-cyan-400">— AeroSkim ({config.maxCruiseSpeed} u/s)</span>
-          <span className="text-slate-400">-- Vanilla (8.5 u/s)</span>
+        <div className="flex flex-wrap items-center gap-4 text-xs font-mono">
+          <span className="text-cyan-400">— Ship-Flight ({config.rocketBootsMaxSpeed} u/s)</span>
+          <span className="text-sky-300/80">
+            — Base Jetpack ({activeBaseMax} u/s)
+          </span>
+          <span className="text-slate-400">-- Vanilla (5 u/s)</span>
           {config.sonicBoomEnabled && (
             <span className="text-amber-400">· Boom ({config.sonicBoomThreshold} u/s)</span>
           )}
@@ -127,8 +145,11 @@ export const PerformanceChart: React.FC<PerformanceChartProps> = ({ config }) =>
               strokeDasharray="4 3"
             />
 
-            {/* AeroSkim Curve */}
-            <path d={aeroPath} fill="none" stroke="#06B6D4" strokeWidth="2.2" />
+            {/* Base Jetpack Curve */}
+            <path d={basePath} fill="none" stroke="#7DD3FC" strokeWidth="1.5" opacity="0.75" />
+
+            {/* Ship-Flight Surge Curve */}
+            <path d={shipPath} fill="none" stroke="#06B6D4" strokeWidth="2.2" />
 
             {/* X-axis ticks */}
             {[0, 2, 4, 6, 8, 10].map((sec) => (

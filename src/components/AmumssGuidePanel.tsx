@@ -18,9 +18,11 @@ import {
   FlightModConfig,
   FlightPreset,
   downloadTextFile,
+  exportDeployBat,
   exportVortexZip,
   generateAmumssLua,
   generatePyMhfRuntimePy,
+  generateStartFlightBat,
 } from '../mod/nmsFlightMod';
 
 interface AmumssGuidePanelProps {
@@ -59,8 +61,9 @@ export const AmumssGuidePanel: React.FC<AmumssGuidePanelProps> = ({
           <p className="text-sm text-slate-400 mt-1 max-w-2xl leading-relaxed">
             <strong className="text-slate-200">AMUMSS</strong> (Auto Modder Upstream Mod Scripting System)
             is the gold standard for No Man&apos;s Sky modding. It decompiles your local game files,
-            applies your custom flight physics, resolves conflicts with any other mods you have, and
-            compiles a clean native <span className="font-mono text-cyan-300">.pak</span> in seconds.
+            applies your custom flight physics, merges conflicts with any other mods you have, and
+            outputs a clean native mod folder into{' '}
+            <span className="font-mono text-cyan-300">GAMEDATA\MODS\</span> in seconds.
           </p>
         </div>
 
@@ -86,6 +89,15 @@ export const AmumssGuidePanel: React.FC<AmumssGuidePanelProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => exportDeployBat(config, presets)}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold bg-amber-500/15 text-amber-200 border border-amber-500/40 rounded hover:bg-amber-500/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="Download self-contained Windows .bat deployer for automated save backup, Lua, pyMHF, & settings deployment"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Download Deployer (.bat)
+          </button>
+          <button
+            type="button"
             onClick={() => exportVortexZip(config, presets)}
             className="inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700 rounded hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             title="Export all formats in a single archive"
@@ -104,8 +116,8 @@ export const AmumssGuidePanel: React.FC<AmumssGuidePanelProps> = ({
             Zero Version Breakage
           </div>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Pre-compiled `.pak` files break when Hello Games releases game patches. AMUMSS
-            recompiles directly against whatever version of NMS is installed on your PC, ensuring
+            Pre-built monolithic mod files break when Hello Games releases game patches. AMUMSS
+            rebuilds directly against whatever version of NMS is installed on your PC, ensuring
             flawless stability on 5.50+ and beyond.
           </p>
         </div>
@@ -117,8 +129,8 @@ export const AmumssGuidePanel: React.FC<AmumssGuidePanelProps> = ({
           </div>
           <p className="text-xs text-slate-400 leading-relaxed">
             If you run other mods touching <span className="font-mono text-slate-300">GcPlayerGlobals</span>{' '}
-            (inventory, mechanics, stamina), AMUMSS merges them automatically into a unified conflict-free
-            build instead of one mod overriding the other.
+            or <span className="font-mono text-slate-300">EMOTEMENU</span>, AMUMSS merges them automatically into a unified
+            conflict-free build instead of one mod overriding the other.
           </p>
         </div>
 
@@ -130,8 +142,9 @@ export const AmumssGuidePanel: React.FC<AmumssGuidePanelProps> = ({
           <p className="text-xs text-slate-400 leading-relaxed">
             Run <span className="font-mono text-slate-300">BUILDMOD.bat</span> and press{' '}
             <span className="font-mono text-amber-300 font-semibold">Y</span> when prompted. AMUMSS
-            automatically copies the finished <span className="font-mono text-slate-300">.pak</span>{' '}
-            straight into your game&apos;s <span className="font-mono text-slate-300">GAMEDATA\PCBANKS\MODS\</span>.
+            automatically copies the finished{' '}
+            <span className="font-mono text-slate-300">{folderName}\</span> folder straight into your game&apos;s{' '}
+            <span className="font-mono text-slate-300">GAMEDATA\MODS\</span>.
           </p>
         </div>
       </div>
@@ -143,7 +156,7 @@ export const AmumssGuidePanel: React.FC<AmumssGuidePanelProps> = ({
             <Terminal className="w-4 h-4 text-cyan-400" />
             Step-by-Step AMUMSS Guide (Takes ~60 Seconds)
           </div>
-          <span className="text-xs font-mono text-slate-400">AMUMSS v4.x+ / NMS Worlds</span>
+          <span className="text-xs font-mono text-slate-400">AMUMSS v5.x+ / NMS 5.50+</span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -203,10 +216,10 @@ export const AmumssGuidePanel: React.FC<AmumssGuidePanelProps> = ({
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
               Double-click <span className="font-mono text-amber-300 font-semibold">BUILDMOD.bat</span>.
-              AMUMSS will compile the script against your game. When it asks:
+              AMUMSS will build the merged mod against your game. When it asks:
             </p>
             <div className="p-2.5 bg-[#07090E] border border-slate-800 rounded font-mono text-[11px] text-amber-300/90 leading-tight">
-              &quot;Copy generated PAK to NMS MODS folder? (Y/N)&quot;
+              &quot;Copy generated Mod to NMS GAMEDATA\MODS? (Y/N)&quot;
               <span className="block text-cyan-300 font-bold mt-1">Press Y &amp; Enter!</span>
             </div>
           </div>
@@ -231,14 +244,33 @@ export const AmumssGuidePanel: React.FC<AmumssGuidePanelProps> = ({
             <strong className="text-slate-200">Explorer</strong>, and{' '}
             <strong className="text-slate-200">Custom</strong> live in-game without restarting No Man&apos;s Sky:
           </p>
-          <div className="p-3 bg-[#07090E] border border-slate-800 rounded text-xs font-mono text-slate-300 space-y-1">
-            <div className="text-slate-500"># Drop into your pyMHF Mods folder:</div>
-            <div className="text-cyan-300 font-semibold">pyMHF_Mods\AeroSkimFlight.py</div>
+          <div className="p-3 bg-[#07090E] border border-slate-800 rounded text-xs font-mono text-slate-300 space-y-1.5">
+            <div className="text-slate-500"># 1) Deploy files with {folderName}_Deploy.bat, then launch NMS with:</div>
+            <div className="text-cyan-300 font-semibold">&lt;pyMHF&gt;\Start_AeroSkim_Flight.bat</div>
+            <div className="text-[11px] text-slate-400">
+              Runs <span className="text-slate-200">run_aeroskim_nmspy.py</span> against{' '}
+              <span className="text-slate-200">&lt;pyMHF&gt;\Mods\AeroSkimFlight.py</span> (patches pyMHF/pymem startup &amp; enables mods).
+            </div>
           </div>
-          <p className="text-[11px] text-slate-500">
-            pyMHF (Python Modding Hook Framework) is the same lightweight runtime hook used by
-            FlyLikeIronMan and Exocraft Overhaul.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <p className="text-[11px] text-slate-500 flex-1 min-w-[200px]">
+              pyMHF + NMS.py drives real-time 3D facing-vector flight, Refinder rigid-body physics,
+              carve turns, and live Quick Menu preset swaps.
+            </p>
+            <button
+              type="button"
+              onClick={() =>
+                downloadTextFile(
+                  'Start_AeroSkim_Flight.bat',
+                  generateStartFlightBat(config).replace(/\r?\n/g, '\r\n'),
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium bg-slate-800 text-slate-200 border border-slate-700 rounded hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-3 h-3 text-cyan-400" />
+              Download Start_AeroSkim_Flight.bat
+            </button>
+          </div>
         </div>
 
         {/* Controller Piggybacking & Flight Inputs */}
@@ -272,8 +304,8 @@ export const AmumssGuidePanel: React.FC<AmumssGuidePanelProps> = ({
             <li className="flex items-start gap-2">
               <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
               <span>
-                <strong className="text-slate-100 font-mono">Brake + Throttle (LT + RT)</strong>: Slide into
-                an aerodynamic drift; release Brake for a charge-scaled supersonic recovery boom.
+                <strong className="text-slate-100 font-mono">Brake + Throttle (LT + RT / C + E)</strong>:
+                Slide into an aerodynamic drift; release Brake for a charge-scaled supersonic recovery boom.
               </span>
             </li>
             <li className="flex items-start gap-2">
@@ -300,10 +332,8 @@ export const AmumssGuidePanel: React.FC<AmumssGuidePanelProps> = ({
 {`No Man's Sky/
 ├── Binaries/SETTINGS/GCMODSETTINGS.MXML (Ensure <Property name="DisableAllMods" value="false" />)
 └── GAMEDATA/
-    └── PCBANKS/
-        ├── DISABLEMODS.TXT (Delete if present!)
-        └── MODS/
-            └── ${folderName}.pak   <-- (Built automatically by AMUMSS BUILDMOD.bat)`}
+    └── MODS/
+        └── ${folderName}/   <-- (Built by AMUMSS BUILDMOD.bat or deployed by Vortex)`}
         </pre>
       </div>
     </div>

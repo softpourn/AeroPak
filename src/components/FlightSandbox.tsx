@@ -212,9 +212,18 @@ export const FlightSandbox: React.FC<FlightSandboxProps> = ({
       const width = rect.width;
       const height = rect.height;
 
+      const getFloorY = (wx: number) =>
+        zoneModeRef.current === 'hangar'
+          ? wx >= 480
+            ? 56
+            : 24
+          : zoneModeRef.current === 'space'
+            ? 24
+            : terrainHeight(wx);
+
       const keys = keysRef.current;
-      const groundY = terrainHeight(sim.worldX);
-      const isGrounded = sim.y <= groundY + 1.5;
+      const groundY = getFloorY(sim.worldX);
+      const isGrounded = zoneModeRef.current !== 'space' && sim.y <= groundY + 1.5;
 
       // Poll Gamepad (if connected)
       let padName = '';
@@ -241,11 +250,8 @@ export const FlightSandbox: React.FC<FlightSandboxProps> = ({
 
           if (padJump && !prevPadJump) {
             const tSec = now / 1000;
-            if (tSec - lastPadJumpDown <= cfg.doubleTapWindow && !isGrounded) {
-              sim.shipFlightMode = !sim.shipFlightMode;
-              if (sim.shipFlightMode) {
-                sim.vy *= 0.15; // Smoothly arrest vertical velocity into hover
-              }
+            if (tSec - lastPadJumpDown <= cfg.doubleTapWindow) {
+              shipModeToggleSignalRef.current = true;
               lastPadJumpDown = 0;
             } else {
               lastPadJumpDown = tSec;
@@ -382,7 +388,6 @@ export const FlightSandbox: React.FC<FlightSandboxProps> = ({
         const accelHeld =
           shipBoostHeld ||
           keys['KeyE'] ||
-          keys['KeyW'] ||
           padThrottle > 0.1 ||
           pointerRef.current.active ||
           (keys['Space'] && !keys['KeyC']);
@@ -610,7 +615,6 @@ export const FlightSandbox: React.FC<FlightSandboxProps> = ({
         keys['ShiftRight'] ||
         keys['KeyB'] ||
         keys['KeyE'] ||
-        keys['KeyW'] ||
         padThrottle > 0.1 ||
         padBoost ||
         boostButtonHeldRef.current ||
@@ -700,14 +704,7 @@ export const FlightSandbox: React.FC<FlightSandboxProps> = ({
       sim.worldX += sim.vx * pxPerUnit * dt;
       sim.y += sim.vy * pxPerUnit * 0.55 * dt;
 
-      const newGroundY =
-        zoneModeRef.current === 'hangar'
-          ? sim.worldX >= hangarGateX
-            ? 56
-            : 24
-          : zoneModeRef.current === 'space'
-            ? 24
-            : terrainHeight(sim.worldX);
+      const newGroundY = getFloorY(sim.worldX);
       if (sim.y < newGroundY) {
         sim.y = newGroundY;
         if (sim.vy < 0) sim.vy = 0;
@@ -1431,9 +1428,10 @@ export const FlightSandbox: React.FC<FlightSandboxProps> = ({
             <span>
               <span className="font-mono text-slate-200">Space</span> Normal · Double-tap{' '}
               <span className="font-mono text-amber-300">Space / A</span> Hover ·{' '}
-              <span className="font-mono text-slate-200">RT / W</span> Cruise ·{' '}
-              <span className="font-mono text-amber-300">B / Shift</span> Ship Boost (Boom Anywhere) ·{' '}
-              <span className="font-mono text-cyan-300">Brake (C/LT) + Accel</span> Drift &amp; Recovery ·{' '}
+              <span className="font-mono text-slate-200">E / RT</span> Cruise ·{' '}
+              <span className="font-mono text-slate-200">W/S</span> Pitch ·{' '}
+              <span className="font-mono text-amber-300">B / Shift</span> Ship Boost ·{' '}
+              <span className="font-mono text-cyan-300">Brake (C/LT) + Accel</span> Drift &amp; Boom ·{' '}
               <span className="font-mono text-slate-200">X</span> Quick Menu
             </span>
           </div>

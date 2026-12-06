@@ -9,6 +9,7 @@ import {
   FuelMode,
   PRESET_TUNABLE_KEYS,
   downloadTextFile,
+  exportDeployBat,
   exportVortexZip,
   generateAmumssLua,
   parseImportedPresetsJson,
@@ -76,6 +77,7 @@ export default function App() {
   const [config, setConfig] = useState<FlightModConfig>(DEFAULT_FLIGHT_CONFIG);
   const [activePresetId, setActivePresetId] = useState<string>('balanced-ship-skip');
   const [exporting, setExporting] = useState(false);
+  const [exportingBat, setExportingBat] = useState(false);
   const [importNotice, setImportNotice] = useState<string>('');
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -92,15 +94,24 @@ export default function App() {
     }
   };
 
+  const mergePresetIntoConfig = (
+    prev: FlightModConfig,
+    preset: FlightPreset,
+  ): FlightModConfig => {
+    const next: FlightModConfig = { ...prev };
+    const assignKey = <K extends keyof FlightModConfig>(key: K) => {
+      const val = preset.config[key];
+      next[key] = val !== undefined ? val : DEFAULT_FLIGHT_CONFIG[key];
+    };
+    PRESET_TUNABLE_KEYS.forEach(assignKey);
+    return next;
+  };
+
   const applyPreset = (presetId: string) => {
     const preset = presets.find((p) => p.id === presetId);
     if (!preset) return;
     setActivePresetId(presetId);
-    setConfig((prev) => ({
-      ...prev,
-      ...preset.config,
-      shipControlStyle: prev.shipControlStyle,
-    }));
+    setConfig((prev) => mergePresetIntoConfig(prev, preset));
   };
 
   const resetSinglePreset = (presetId: string) => {
@@ -109,11 +120,7 @@ export default function App() {
     const restored: FlightPreset = { ...factory, config: { ...factory.config } };
     setPresets((prev) => prev.map((p) => (p.id === presetId ? restored : p)));
     if (activePresetId === presetId) {
-      setConfig((prev) => ({
-        ...prev,
-        ...restored.config,
-        shipControlStyle: prev.shipControlStyle,
-      }));
+      setConfig((prev) => mergePresetIntoConfig(prev, restored));
     }
   };
 
@@ -155,6 +162,15 @@ export default function App() {
       await exportVortexZip(config, presets);
     } finally {
       setExporting(false);
+    }
+  };
+
+  const handleExportBat = async () => {
+    setExportingBat(true);
+    try {
+      await exportDeployBat(config, presets);
+    } finally {
+      setExportingBat(false);
     }
   };
 
@@ -210,6 +226,16 @@ export default function App() {
             >
               <Download className="w-3.5 h-3.5" />
               Download AMUMSS .lua
+            </button>
+            <button
+              type="button"
+              onClick={handleExportBat}
+              disabled={exportingBat}
+              className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium bg-amber-500/15 text-amber-200 border border-amber-500/40 rounded hover:bg-amber-500/25 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Download self-contained Windows .bat deployer (auto-detects NMS/AMUMSS/pyMHF, backs up saves, & deploys all files)"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {exportingBat ? 'Packing .bat...' : 'Export Deployer (.bat)'}
             </button>
             <button
               type="button"

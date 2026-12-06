@@ -213,8 +213,8 @@ export const ArchitecturePanel: React.FC = () => {
               altitude gain or sink.
             </li>
             <li>
-              <span className="font-medium text-slate-100">Matches Ship Controls:</span> Piggybacks
-              Tethered/Locked aim, Invert-Y, and trigger throttle via Steam Input Action Layer.
+              <span className="font-medium text-slate-100">Matches Ship Controls:</span> Mirrors
+              Tethered/Locked aim, Invert-Y, and LT/RT/B triggers natively via XInput &amp; keyboard polling.
             </li>
           </ul>
         </div>

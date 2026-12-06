@@ -1,0 +1,122 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import JSZip from 'jszip';
+import {
+  DEFAULT_FLIGHT_CONFIG,
+  FLIGHT_PRESETS,
+  buildDeployBatText,
+  generateAmumssLua,
+  generateDeployPythonScript,
+  generateEmoteMenuMxml,
+  generatePyMhfRuntimePy,
+  generateRunNmspyPy,
+  generateStartFlightBat,
+  generateUserSettingsJson,
+  parseImportedPresetsJson,
+  parseImportedSettingsJson,
+} from './nmsFlightMod';
+
+test('generatePyMhfRuntimePy includes FLIM RTTI, Refinder, WaterSpeed, Steer, and safe pointer guards', () => {
+  const py = generatePyMhfRuntimePy(DEFAULT_FLIGHT_CONFIG, FLIGHT_PRESETS);
+
+  assert.match(py, /def _ptr_addr\(obj\)/);
+  assert.match(py, /def read_bytes_safe\(self, addr: int, size: int\)/);
+  assert.match(py, /def _step_refinder\(self, player_ptr: int, now: float\)/);
+  assert.match(py, /class _WaterSpeedLifter/);
+  assert.match(py, /class _SteerController/);
+  assert.match(py, /def _sustain_jetpack_fuel\(self, player_globals, player_ptr: int = 0\)/);
+  assert.match(py, /def _slerp_dir\(/);
+  assert.match(py, /cam_rb\.CenterStartTime = 30\.0/);
+  assert.match(py, /@nms\.cGcPlayer\.Update\.after/);
+  // Ensure old broken 1MB cross-section chunk reader pattern is not present
+  assert.doesNotMatch(py, /range\(0, size, 0x100000\)/);
+});
+
+test('generateRunNmspyPy includes FLIM programmatic nmspy launcher patches and DisableAllMods guard', () => {
+  const launcher = generateRunNmspyPy(DEFAULT_FLIGHT_CONFIG);
+
+  assert.match(launcher, /class _Tee:/);
+  assert.match(launcher, /def _guard_gcmodsettings\(game_dir: Path\)/);
+  assert.match(launcher, /def _unstick_paused_nms\(\):/);
+  assert.match(launcher, /_dllinject\.StringType = _as_text/);
+  assert.match(launcher, /_pymem\.Pymem\.read_bool = _read_bool_nap/);
+  assert.match(launcher, /run_module\(pkg, cfg, "nmspy", state_dir\)/);
+  assert.match(launcher, /DisableAllMods/);
+});
+
+test('generateStartFlightBat clears Python env vars and launches run_aeroskim_nmspy.py', () => {
+  const bat = generateStartFlightBat(DEFAULT_FLIGHT_CONFIG);
+
+  assert.match(bat, /set "PYTHONHOME="/);
+  assert.match(bat, /set "PYTHONPATH="/);
+  assert.match(bat, /run_aeroskim_nmspy\.py/);
+  assert.match(bat, /\.venv-nmspy\\Scripts\\python\.exe/);
+  assert.match(bat, /pip install --upgrade pymhf nmspy/);
+});
+
+test('generateDeployPythonScript deploys Launcher files outside pyMHF Mods folder', () => {
+  const deployPy = generateDeployPythonScript(DEFAULT_FLIGHT_CONFIG);
+
+  assert.match(deployPy, /RUN_NMSPY_REL = "Launcher\/run_aeroskim_nmspy\.py"/);
+  assert.match(deployPy, /START_BAT_REL = "Start_AeroSkim_Flight\.bat"/);
+  assert.match(deployPy, /pymhf_root = os\.path\.dirname\(pymhf_mods\)/);
+  assert.match(deployPy, /run_aeroskim_nmspy\.py/);
+});
+
+test('JSON settings and presets round-trip cleanly', () => {
+  const custom = {
+    ...DEFAULT_FLIGHT_CONFIG,
+    flightPose: 'superman' as const,
+    rocketBootsMaxSpeed: 92,
+    hoverChargeLaunchSpeed: 74,
+  };
+  const json = generateUserSettingsJson(custom, FLIGHT_PRESETS);
+  const parsedCfg = parseImportedSettingsJson(json, DEFAULT_FLIGHT_CONFIG);
+  const parsedPresets = parseImportedPresetsJson(json, FLIGHT_PRESETS);
+
+  assert.equal(parsedCfg.flightPose, 'superman');
+  assert.equal(parsedCfg.rocketBootsMaxSpeed, 92);
+  assert.equal(parsedCfg.hoverChargeLaunchSpeed, 74);
+  assert.equal(parsedPresets.length, FLIGHT_PRESETS.length);
+});
+
+test('generateAmumssLua and generateEmoteMenuMxml embed expected presets and mod name', () => {
+  const lua = generateAmumssLua(DEFAULT_FLIGHT_CONFIG, FLIGHT_PRESETS);
+  const emote = generateEmoteMenuMxml(DEFAULT_FLIGHT_CONFIG, FLIGHT_PRESETS);
+
+  assert.match(lua, /AeroSkimJetpack/);
+  assert.match(lua, /GCPLAYERGLOBALS\.GLOBAL\.MBIN/);
+  assert.match(emote, /AEROSKIM_PRESET_1/);
+});
+
+test('buildDeployBatText embeds valid ZIP archive with launcher, runtime, AMUMSS script, and CRLF batch files', async () => {
+  const batText = await buildDeployBatText(DEFAULT_FLIGHT_CONFIG, FLIGHT_PRESETS);
+
+  assert.ok(batText.includes(':: __AEROSKIM_PS_START__'));
+  assert.ok(batText.includes(':: __AEROSKIM_ZIP_BASE64__'));
+
+  const [, zipB64Raw] = batText.split(/:: __AEROSKIM_ZIP_BASE64__\r?\n/);
+  assert.ok(zipB64Raw && zipB64Raw.length > 100);
+
+  const zipBytes = Buffer.from(zipB64Raw.replace(/\s+/g, ''), 'base64');
+  const zip = await JSZip.loadAsync(zipBytes);
+  const names = Object.keys(zip.files);
+
+  for (const expected of [
+    'AeroSkimJetpack/info.json',
+    'AeroSkimJetpack/aero_skim_settings.json',
+    'pyMHF_Mods/AeroSkimFlight.py',
+    'pyMHF_Mods/aero_skim_settings.json',
+    'Launcher/run_aeroskim_nmspy.py',
+    'Start_AeroSkim_Flight.bat',
+    'AMUMSS_Script/AeroSkimJetpack.lua',
+    'deploy_aeroskim.py',
+    'DEPLOY_WINDOWS.bat',
+    'fomod/ModuleConfig.xml',
+  ]) {
+    assert.ok(names.includes(expected), `Missing ZIP entry: ${expected}`);
+  }
+
+  const startBat = await zip.file('Start_AeroSkim_Flight.bat')!.async('string');
+  assert.ok(startBat.includes('\r\n'), 'Start_AeroSkim_Flight.bat should use CRLF endings');
+});

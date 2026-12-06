@@ -5,17 +5,22 @@ import {
   FlightModConfig,
   FlightPreset,
   downloadTextFile,
+  exportDeployBat,
   generateAmumssLua,
   generateCameraGlobalsMxml,
   generateControllerBridgeGuide,
+  generateDeployPythonScript,
   generateEmoteMenuMxml,
   generateFomodModuleConfigXml,
   generatePlayerEntityPoseMxml,
   generatePlayerGlobalsMxml,
   generatePyMhfRuntimePy,
+  generateRunNmspyPy,
   generateSettingsSchemaJson,
+  generateStartFlightBat,
   generateUserSettingsJson,
   generateVortexInfoJson,
+  generateWindowsDeployBat,
 } from '../mod/nmsFlightMod';
 
 interface ModSourcePanelProps {
@@ -30,6 +35,10 @@ type SourceFileKey =
   | 'entity-mxml'
   | 'emote-mxml'
   | 'pymhf-py'
+  | 'nmspy-launcher'
+  | 'start-bat'
+  | 'deploy-py'
+  | 'deploy-bat'
   | 'controller-guide'
   | 'settings-json'
   | 'schema-json'
@@ -52,7 +61,7 @@ export const ModSourcePanel: React.FC<ModSourcePanelProps> = ({
     lua: {
       label: 'AMUMSS Lua',
       filename: `${folderName}.lua`,
-      pathNote: 'Drop into AMUMSS/ModScript/ to merge with other globals mods or build a .pak',
+      pathNote: `Drop into AMUMSS/ModScript/ -> builds into GAMEDATA/MODS/${folderName}/`,
       content: generateAmumssLua(config, presets),
     },
     'player-mxml': {
@@ -82,8 +91,32 @@ export const ModSourcePanel: React.FC<ModSourcePanelProps> = ({
     'pymhf-py': {
       label: 'pyMHF Runtime (.py)',
       filename: 'AeroSkimFlight.py',
-      pathNote: `GAMEDATA/MODS/${folderName}/pyMHF_Mods/AeroSkimFlight.py (copy to pyMHF Mods folder for live Quick Menu & Safe Hangar Entry)`,
+      pathNote: `<pyMHF>/Mods/AeroSkimFlight.py (run via Start_AeroSkim_Flight.bat -> run_aeroskim_nmspy.py)`,
       content: generatePyMhfRuntimePy(config, presets),
+    },
+    'nmspy-launcher': {
+      label: 'Launcher (.py)',
+      filename: 'run_aeroskim_nmspy.py',
+      pathNote: `<pyMHF>/run_aeroskim_nmspy.py (Launcher/ in archive; kept outside Mods/ so pyMHF doesn't re-import it)`,
+      content: generateRunNmspyPy(config),
+    },
+    'start-bat': {
+      label: 'Start Flight (.bat)',
+      filename: 'Start_AeroSkim_Flight.bat',
+      pathNote: `<pyMHF>/Start_AeroSkim_Flight.bat (1-click game + pyMHF launcher with automatic NMS.py patching)`,
+      content: generateStartFlightBat(config),
+    },
+    'deploy-py': {
+      label: 'Deployer (.py)',
+      filename: 'deploy_aeroskim.py',
+      pathNote: `Included in bundle root & ${folderName}_Deploy.bat (cross-platform CLI deployer)`,
+      content: generateDeployPythonScript(config),
+    },
+    'deploy-bat': {
+      label: 'Windows Runner (.bat)',
+      filename: 'DEPLOY_WINDOWS.bat',
+      pathNote: `Bundle root Windows 1-click launcher (invokes deploy_aeroskim.py --run-amumss)`,
+      content: generateWindowsDeployBat(config),
     },
     'controller-guide': {
       label: 'Controller Bridge',
@@ -148,6 +181,14 @@ export const ModSourcePanel: React.FC<ModSourcePanelProps> = ({
               <Copy className="w-3.5 h-3.5" />
             )}
             {copied ? 'Copied' : 'Copy File'}
+          </button>
+          <button
+            type="button"
+            onClick={() => exportDeployBat(config, presets)}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-amber-500/15 text-amber-200 border border-amber-500/40 rounded hover:bg-amber-500/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export Deployer (.bat)
           </button>
           <button
             type="button"
