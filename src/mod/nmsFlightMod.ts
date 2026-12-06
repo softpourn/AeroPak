@@ -446,7 +446,6 @@ export function generatePlayerGlobalsMxml(config: FlightModConfig): string {
   <Property name="JetpackDrainHorizontalFactor" value="${fmt(fuel.drainHorizontal)}" />
   <Property name="JetpackFillRate" value="${fmt(fuel.fillRate)}" />
   <Property name="JetpackFillRateMidair" value="${fmt(fuel.fillRateMidair)}" />
-  <Property name="JetpackFillRateSpacewalk" value="${fmt(fuel.fillRateMidair)}" />
   <Property name="JetpackUnderwaterDrainRate" value="${fmt(fuel.underwaterDrain)}" />
   <Property name="JetpackUnderwaterFillRate" value="${fmt(fuel.fillRate)}" />
 
@@ -1877,7 +1876,6 @@ class AeroSkimFlightMod(Mod):
                 "FreeJetpackRange": getattr(player_globals, "FreeJetpackRange", None),
                 "JetpackFillRate": getattr(player_globals, "JetpackFillRate", None),
                 "JetpackFillRateMidair": getattr(player_globals, "JetpackFillRateMidair", None),
-                "JetpackFillRateSpacewalk": getattr(player_globals, "JetpackFillRateSpacewalk", None),
                 "JetpackDrainHorizontalFactor": getattr(player_globals, "JetpackDrainHorizontalFactor", None),
                 "SpaceJetpackDrainRate": getattr(player_globals, "SpaceJetpackDrainRate", None),
             }
@@ -1888,8 +1886,6 @@ class AeroSkimFlightMod(Mod):
                 player_globals.JetpackFillRate = 999.0
             if hasattr(player_globals, "JetpackFillRateMidair"):
                 player_globals.JetpackFillRateMidair = 999.0
-            if hasattr(player_globals, "JetpackFillRateSpacewalk"):
-                player_globals.JetpackFillRateSpacewalk = 999.0
             if hasattr(player_globals, "JetpackDrainHorizontalFactor"):
                 player_globals.JetpackDrainHorizontalFactor = 0.0
             if hasattr(player_globals, "SpaceJetpackDrainRate"):
@@ -2696,7 +2692,6 @@ NMS_MOD_DEFINITION_CONTAINER =
                                 {"JetpackDrainHorizontalFactor",    FUEL_DRAIN_HORIZ},
                                 {"JetpackFillRate",                 FUEL_FILL_GROUND},
                                 {"JetpackFillRateMidair",           FUEL_FILL_MIDAIR},
-                                {"JetpackFillRateSpacewalk",        FUEL_FILL_MIDAIR},
                                 {"JetpackUnderwaterDrainRate",      ${fmt(fuel.underwaterDrain)}},
                                 {"JetpackUnderwaterFillRate",       FUEL_FILL_GROUND},
 
