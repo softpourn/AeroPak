@@ -3134,6 +3134,9 @@ def pose(st, comp, flying):
         P *= 1.0 - getattr(st, "flare", 0.0)
         if kf > 0 and getattr(st, "dive", 0.0) < 0.1 and math.isfinite(P):
             st.fly_P = P  # AeroPak: the lean you fly at; braking holds it until you're slow
+        thr_k_ = _throttle()
+        if kf < 0 or (thr_k_ is not None and thr_k_[4] & THR_BRAKING):
+            P = min(P, BRAKE_PITCH_MAX)  # AeroPak: braking never tips the head below the hips
         if kf > 0:
             ve = getattr(st, "view_elev", 0.0)
             if ve <= 0.0:
@@ -3910,8 +3913,12 @@ def _rigid_arms(st, dt):
         if no_ < 1e-3:
             continue
         o_, _ = _norm(_add(o_, _scale(down, -_dot(o_, down))))
-        up_d = _norm(_add(down, _scale(o_, 0.10)))[0]
-        fore_d = _norm(_add(down, _scale(o_, 0.03)))[0]
+        acc_ = getattr(st, "pose_acc", None)
+        tk_ = 0.0
+        if acc_ is not None and _finite(acc_):
+            tk_ = min(1.0, max(0.0, _dot(acc_, o_) / TURN_ARM_ACC))  # the arm on the inside of a turn eases out
+        up_d = _norm(_add(down, _scale(o_, 0.10 + TURN_ARM_OUT * tk_)))[0]
+        fore_d = _norm(_add(down, _scale(o_, 0.03 + TURN_ARM_OUT * 0.8 * tk_)))[0]
         _solve_arm(st, hs[sd], (up_d, fore_d, down, _scale(o_, -1.0)), e)
     _rigid_legs(st, C, hl, hr, down, e)
     _cape_dump(st)
@@ -3980,6 +3987,9 @@ def _point_joint(st, j, PW, child, tdir, w):
     _set_local(j, ctypes.addressof(out))
     last[j] = list(out)
     return W2
+BRAKE_PITCH_MAX = 72.0  # AeroPak: the most you lean forward while braking (90 = flat; above = head down)
+TURN_ARM_ACC = 60.0     # sideways acceleration (m/s^2) at which the inside arm is fully out in a turn
+TURN_ARM_OUT = 0.55
 AIRBRAKE_MIN = 8.0     # AeroPak: m/s below which braking no longer spreads you out
 AIRBRAKE_EASE = 0.25
 AIRBRAKE_SPREAD = 0.28  # how wide the legs open for the air brake
