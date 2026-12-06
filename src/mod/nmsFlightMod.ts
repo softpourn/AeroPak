@@ -1779,9 +1779,17 @@ class AeroSkimFlightMod(Mod):
         self._comp_verified = False
         if player_ptr:
             # FLIM lookup.PLAYER_COMP = 0x5610 (plus nearby fallback band)
+            # Without RTTI names is_a() only proves "vtable inside NMS.exe", so a band scan
+            # happily returned a back-pointer to the player itself. Reject self/same-class hits
+            # and require a plausible character state at +0x214.
+            player_vt = self._mem.u64(player_ptr)
             for off in [0x5610] + [o for o in range(0x5400, 0x5900, 8) if o != 0x5610]:
                 cand = self._mem.u64(player_ptr + off)
-                if cand and self._rtti.is_a(cand, "cGcPlayerCharacterComponent"):
+                if not cand or cand == player_ptr or self._mem.u64(cand) == player_vt:
+                    continue
+                if not (0 <= self._mem.i32(cand + 0x214, -1) <= 32):
+                    continue
+                if self._rtti.is_a(cand, "cGcPlayerCharacterComponent"):
                     self._comp_ptr = cand
                     return cand
         return 0
@@ -2335,7 +2343,8 @@ class AeroSkimFlightMod(Mod):
                 f"[AeroSkim] heartbeat frames={self._hb_frames} paused={is_paused} focus={has_focus} "
                 f"cockpit={self._in_cockpit} flight={'ON' if self.state.ship_flight_mode else 'OFF'} "
                 f"char_state={self._read_char_state(player_ptr)} space_presses={self._hb_space} "
-                f"vel_ptr={hex(self._vel_ptr)} comp={hex(self._comp_ptr)}"
+                f"vel_ptr={hex(self._vel_ptr)} comp={hex(self._comp_ptr)} verified={self._comp_verified} "
+                f"vel={self._mem.vec3(self._vel_ptr) if self._vel_ptr else None}"
             )
             self._hb_last = now
             self._hb_frames = 0
@@ -2348,8 +2357,23 @@ class AeroSkimFlightMod(Mod):
 
         vel_ptr = self._resolve_body_vel_ptr(player_ptr, now)
         char_state = self._read_char_state(player_ptr)
-        is_grounded = char_state in GROUND_STATES
-        in_space = char_state == SPACE_STATE
+        state_trusted = self._comp_verified and char_state >= 0
+        if state_trusted:
+            is_grounded = char_state in GROUND_STATES
+        else:
+            # Fallback until the character component is verified: airborne while the body has
+            # vertical motion along planet up (jumping/jetpacking), grounded after 0.3s without.
+            is_grounded = True
+            if vel_ptr:
+                vv = self._mem.vec3(vel_ptr)
+                pu = self._read_planet_up(player_ptr)
+                if vv is not None and abs(vv[0] * pu[0] + vv[1] * pu[1] + vv[2] * pu[2]) > 0.35:
+                    self._vert_motion_t = now
+                is_grounded = (now - getattr(self, "_vert_motion_t", 0.0)) > 0.3
+        if char_state != getattr(self, "_last_cs_logged", None):
+            self._last_cs_logged = char_state
+            print(f"[AeroSkim] char_state -> {char_state} (comp={hex(self._comp_ptr)} verified={self._comp_verified})")
+        in_space = state_trusted and char_state == SPACE_STATE
 
         if not self._logged_ready and player_ptr and (vel_ptr or player_globals is not None):
             self._logged_ready = True
@@ -2416,7 +2440,7 @@ class AeroSkimFlightMod(Mod):
             + self.state.vel_y * planet_up[1]
             + self.state.vel_z * planet_up[2]
         )
-        if is_grounded and (now - self._flight_on_since) > 1.8 and up_vel <= 1.2 and inp["strafe_y"] <= 0.0:
+        if state_trusted and is_grounded and (now - self._flight_on_since) > 1.8 and up_vel <= 1.2 and inp["strafe_y"] <= 0.0:
             if self._grounded_since == 0.0:
                 self._grounded_since = now
             elif (now - self._grounded_since) > 0.25:
