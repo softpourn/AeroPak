@@ -778,8 +778,26 @@ import logging
 _aeroskim_log = logging.getLogger("AeroSkim")
 
 
+_AEROSKIM_LOG_FILE = os.path.join(
+    os.environ.get("APPDATA") or os.path.expanduser("~"), "pymhf", "aeroskim_runtime.log"
+)
+try:
+    os.makedirs(os.path.dirname(_AEROSKIM_LOG_FILE), exist_ok=True)
+    with open(_AEROSKIM_LOG_FILE, "w", encoding="utf-8") as _f:
+        _f.write(time.strftime("%Y-%m-%d %H:%M:%S") + " [AeroSkim] runtime module imported\\n")
+except Exception:
+    pass
+
+
 def print(*args, sep=" ", **_kwargs):  # noqa: A001
-    _aeroskim_log.info(sep.join(str(a) for a in args))
+    msg = sep.join(str(a) for a in args)
+    _aeroskim_log.info(msg)
+    # Also write directly to our own file, independent of pyMHF's log routing.
+    try:
+        with open(_AEROSKIM_LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%H:%M:%S") + " " + msg + "\\n")
+    except Exception:
+        pass
 
 try:
     import nmspy.data.basic_types as basic
@@ -2145,6 +2163,16 @@ class AeroSkimFlightMod(Mod):
 
     @main_loop.before
     def on_frame(self):
+        try:
+            self._on_frame_impl()
+        except Exception:
+            import traceback
+            now = time.perf_counter()
+            if now - getattr(self, "_last_frame_error", 0.0) > 5.0:
+                self._last_frame_error = now
+                print("[AeroSkim] ERROR in main loop:\\n" + traceback.format_exc())
+
+    def _on_frame_impl(self):
         now = time.perf_counter()
         dt = min(0.05, max(0.001, now - self._last_frame_time))
         self._last_frame_time = now
