@@ -10,3 +10,4 @@ coverage/
 # AeroSkim Suit runtime files
 src/mod/external/aeroskim_flight_log.txt
 src/mod/external/aeroskim_suit.json
+__pycache__/
