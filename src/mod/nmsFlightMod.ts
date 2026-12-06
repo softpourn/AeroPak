@@ -908,6 +908,13 @@ class _MemHelper:
     def module_bounds(self):
         if not self._k32:
             return 0, 0
+        # pyMHF already knows the main module's base and size; prefer that.
+        try:
+            import pymhf.core._internal as _pi
+            if _pi.BASE_ADDRESS and _pi.BASE_ADDRESS > 0 and _pi.SIZE_OF_IMAGE and _pi.SIZE_OF_IMAGE > 0:
+                return _pi.BASE_ADDRESS, _pi.BASE_ADDRESS + _pi.SIZE_OF_IMAGE
+        except Exception:
+            pass
         base = self._k32.GetModuleHandleW(None) or 0
         if not base:
             return 0, 0
@@ -915,7 +922,9 @@ class _MemHelper:
             pe = struct.unpack_from("<I", ctypes.string_at(base, 0x40), 0x3C)[0]
             if ctypes.string_at(base + pe, 4) != b"PE\\x00\\x00":
                 return 0, 0
-            size_of_image = struct.unpack_from("<I", ctypes.string_at(base + pe + 24, 64), 56 - 24)[0]
+            # SizeOfImage is at offset 56 of the optional header (which starts at PE + 24).
+            # The old code read offset 32 (SectionAlignment = 0x1000), giving a 4 KB "module".
+            size_of_image = struct.unpack_from("<I", ctypes.string_at(base + pe + 24 + 56, 4))[0]
             return base, base + size_of_image
         except Exception:
             return 0, 0
@@ -1526,6 +1535,7 @@ class AeroSkimFlightMod(Mod):
         self._prev_caps = False
         self._sonic_pulse_until = 0.0
         self._logged_first_frame = False
+        self._comp_rejected = set()
         self._load_external_settings()
         print(f"[AeroSkim] Mod loaded (facing write={'ON' if self.state.allow_experimental_facing_write else 'OFF'})")
 
@@ -1621,13 +1631,19 @@ class AeroSkimFlightMod(Mod):
         @nms.cGcPlayerCharacterComponent.Update.after
         def _on_char_comp_update(self, this, lfTimeStep):
             ptr = _ptr_addr(this)
-            if not ptr or ptr == self._comp_ptr:
+            if not ptr or ptr == self._comp_ptr or ptr in self._comp_rejected:
                 return
             try:
                 root_h = self._mem.i32(ptr + 0x50C, 0)
                 if root_h and self._is_local_player_node(root_h):
                     self._comp_ptr = ptr
                     self._comp_verified = True
+                else:
+                    # Remember non-player components (NPCs etc.) so the scene-graph walk isn't
+                    # repeated for every character every frame (that flooded the log).
+                    if len(self._comp_rejected) > 4096:
+                        self._comp_rejected.clear()
+                    self._comp_rejected.add(ptr)
             except Exception:
                 pass
 
@@ -2212,6 +2228,12 @@ class AeroSkimFlightMod(Mod):
         if not self._logged_first_frame:
             self._logged_first_frame = True
             print("[AeroSkim] Main loop running")
+
+        # While the player component is unverified, retry components rejected earlier (they may
+        # have been checked during loading, before being attached to the scene graph).
+        if not self._comp_verified and now - getattr(self, "_comp_reject_clear", 0.0) > 5.0:
+            self._comp_reject_clear = now
+            self._comp_rejected.clear()
 
         self._load_external_settings()
         player_globals, camera_globals = self._resolve_globals()
