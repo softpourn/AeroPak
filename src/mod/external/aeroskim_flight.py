@@ -329,6 +329,8 @@ class Flight:
         if self.opt("hold_space"):
             self.hold(now)
         log(f"flight ON ({self.opt('control_scheme')} controls)")
+        if not cam:
+            log("WARNING: no camera from the game mod - steering will not follow the mouse")
 
     def disengage(self, why=""):
         if self.flying:

@@ -1619,6 +1619,10 @@ class AeroSkimFlightMod(Mod):
         self._refind_samples = []
         self._cam_mat_ptr = 0
         self._cam_scan_next = 0.0
+        self._cam_check_next = 0.0
+        self._cam_misses = 0
+        self._cam_best_miss = 1e30
+        self._cam_miss_log_next = 0.0
         self._tank_full = 6.0
         self._in_cockpit = False
         self._base_fov = None
@@ -1972,15 +1976,25 @@ class AeroSkimFlightMod(Mod):
             return None
         return r, u, (-b[0], -b[1], -b[2]), p
 
-    def _cam_near_player(self, parsed) -> bool:
+    def _cam_dist(self, parsed) -> float:
         pp = self._player_ptr
         if not pp:
-            return True
+            return -1.0
         pos = self._mem.vec3(pp + 0x360)
-        if pos is None:
-            return True
+        if pos is None or not any(pos):
+            return -1.0
         cp = parsed[3]
-        return _vlen((cp[0] - pos[0], cp[1] - pos[1], cp[2] - pos[2])) < 60.0
+        return _vlen((cp[0] - pos[0], cp[1] - pos[1], cp[2] - pos[2]))
+
+    def _cam_near_player(self, parsed) -> bool:
+        # No player yet (menus / loading) means we cannot tell a real camera from any static
+        # orthonormal matrix (identity is the usual culprit), so never accept one then.
+        if parsed[0] == (1.0, 0.0, 0.0) and parsed[1] == (0.0, 1.0, 0.0):
+            return False
+        d = self._cam_dist(parsed)
+        if 0.0 <= d < self._cam_best_miss:
+            self._cam_best_miss = d
+        return 0.0 <= d < 60.0
 
     def _try_cam_mgr(self, mgr: int):
         for mat_off in (0x130, 0x120, 0x140, 0x110, 0x150, 0x100, 0x160):
@@ -1998,13 +2012,25 @@ class AeroSkimFlightMod(Mod):
         if self._cam_mat_ptr:
             raw = self._mem.read_bytes_safe(self._cam_mat_ptr, 64)
             parsed = self._parse_cam_mat(raw) if raw and len(raw) == 64 else None
+            if parsed is not None and now >= self._cam_check_next:
+                # Keep re-checking: a save load or a stale match must not pin us to a dead matrix.
+                self._cam_check_next = now + 1.0
+                d = self._cam_dist(parsed)
+                self._cam_misses = self._cam_misses + 1 if (d < 0.0 or d > 200.0) else 0
+                if self._cam_misses >= 3:
+                    print(f"[AeroSkim] Camera matrix lost (dist={d:.0f}); rescanning")
+                    parsed = None
             if parsed is not None:
                 return parsed
             self._cam_mat_ptr = 0
+            self._cam_misses = 0
 
         if now < self._cam_scan_next or not HAS_PYMHF or gameData is None:
             return None
         self._cam_scan_next = now + 5.0
+        if not self._player_ptr:
+            return None
+        self._cam_best_miss = 1e30
         try:
             data_base = self._app_data_addr()
             if not data_base:
@@ -2039,6 +2065,11 @@ class AeroSkimFlightMod(Mod):
                             self._cam_mat_ptr = lo + o
                             print(f"[AeroSkim] Camera matrix found at Data+{hex(lo + i * 8 - data_base)}+{hex(mat_off)}")
                             return parsed
+            if now >= self._cam_miss_log_next:
+                self._cam_miss_log_next = now + 30.0
+                best = self._cam_best_miss
+                print(f"[AeroSkim] Camera not found yet (closest orthonormal candidate {best:.0f} units from player)"
+                      if best < 1e29 else "[AeroSkim] Camera not found yet (no candidate matrices)")
         except Exception:
             pass
         return None
