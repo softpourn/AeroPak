@@ -93,7 +93,7 @@ LOOK_PITCH_FULL = math.radians(28)
 YAW_RATE_MAX = math.radians(720)
 STEER_YAW_RATE = math.radians(150)    # AeroPak: the left stick's turn rate at full tilt (pad steering)
 STEER_PITCH_RATE = math.radians(115)
-PAD_CENTER_DELAY = 0.4                # and how soon the camera swings back behind you after a look around
+PAD_CENTER_DELAY = 1.5                # and how soon the camera swings back behind you after a look around
 PITCH_RATE_MAX = math.radians(270)
 PITCH_LIMIT = math.radians(85)
 CARVE_RATE_MAX = math.radians(240)
@@ -1225,10 +1225,15 @@ class Steer:
             yaw_, pitch_ = stick
             a_ = yaw_ * STEER_YAW_RATE * dt
             self.head = unit(self.head * math.cos(a_) + np.cross(self.head, up) * math.sin(a_))
-            self.pitch = max(-PITCH_LIMIT, min(PITCH_LIMIT, self.pitch + pitch_ * STEER_PITCH_RATE * dt))
+            if view is not None and true_view:
+                # the nose follows the camera's tilt (the right stick), as in camera flight
+                d_ = float(np.clip(np.dot(view, up), -1.0, 1.0))
+                pt_ = max(-PITCH_LIMIT, min(PITCH_LIMIT, math.atan2(d_, math.sqrt(max(0.0, 1.0 - d_ * d_)))))
+                gap_ = (pt_ - self.pitch) * ease(dt, CAM_SMOOTH)
+                self.pitch += max(-PITCH_RATE_MAX * dt, min(PITCH_RATE_MAX * dt, gap_))
             head = flat(self.head, up)
             self.head = head if head is not None else any_flat(up)
-            head, p = self.head, self.pitch
+            head, p = self.head, dead_zone(self.pitch)
             self.stick_was = True
             return (head * math.cos(p) + up * math.sin(p), np.cross(head, up), up * math.cos(p) - head * math.sin(p))
         if self.stick_was:

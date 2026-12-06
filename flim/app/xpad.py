@@ -365,8 +365,7 @@ class FlightPad:
         for name, v in (("forward", p.ly), ("back", -p.ly)):
             self.move[name] = v > (thf * 0.7 if self.move[name] else thf)
         if flying and c.get("steer"):
-            for k in self.move:  # AeroPak: the left stick steers instead of moving you
-                self.move[k] = False
+            self.move["left"] = self.move["right"] = False  # AeroPak: sideways turns you instead
         q = c["quit"]
         if flying and q and all(self._val((b,)) > 0.5 for b in q):
             self.quit_since = self.quit_since or now
@@ -453,7 +452,7 @@ class FlightPad:
             fw = kb_fw
         elif thr_:
             fw = thr_  # AeroPak: R2 / L2 thrust and brake, analog
-        elif p.ly and not self.steering():
+        elif p.ly:
             fw = self._curve(p.ly)
         rb_ = (self._val(self.cfg["roll_right"]) - self._val(self.cfg["roll_left"])) if self.flying else 0.0
         if self.flying and rb_ and self._val(self.cfg["roll_right"]) > 0.5 and self._val(self.cfg["roll_left"]) > 0.5:
@@ -479,8 +478,7 @@ class FlightPad:
         if not self.steering():
             return 0.0, 0.0
         p = self.pad
-        y = self._curve(p.ly) * (-1.0 if self.cfg.get("stick_up", "dive") == "dive" else 1.0)
-        return self._curve(p.lx), y
+        return self._curve(p.lx), 0.0  # AeroPak: sideways turns; up / down is the throttle, the camera tilts the nose
     def card(self):
         c = self.cfg
         n = lambda k: "+".join(c[k]) or "-"
