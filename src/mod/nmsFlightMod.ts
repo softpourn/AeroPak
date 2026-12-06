@@ -1031,6 +1031,7 @@ class _RttiResolver:
         self._end = 0
         self._img = None
         self._vtables = {}
+        self._rtti_missing_logged = set()
 
     def _ensure_image(self) -> bool:
         if self._img is not None:
@@ -1070,7 +1071,17 @@ class _RttiResolver:
         if not obj_ptr:
             return False
         vt = self._mem.u64(obj_ptr)
-        return bool(vt and vt in self.vtables_for(class_name))
+        if not vt:
+            return False
+        vts = self.vtables_for(class_name)
+        if vts:
+            return vt in vts
+        # Shipping builds can strip RTTI type names, which made every check fail and the
+        # player was never found. Fall back to "vtable points into NMS.exe".
+        if class_name not in self._rtti_missing_logged:
+            self._rtti_missing_logged.add(class_name)
+            print(f"[AeroSkim] No RTTI name for {class_name}; using module-bounds vtable check")
+        return bool(self._base and self._base <= vt < self._end)
 
     def find_instances(self, class_name: str, max_hits: int = 128) -> list:
         vts = self.vtables_for(class_name)
@@ -2136,6 +2147,26 @@ class AeroSkimFlightMod(Mod):
         def gui_print_diagnostics(self):
             self.print_diagnostics()
 
+    def _log_player_lookup(self):
+        """Why the player pointer is (not) resolved: hook value, NMS.py value, RTTI state."""
+        gd_addr = 0
+        try:
+            gd_addr = _ptr_addr(getattr(gameData, "player", None)) if gameData is not None else 0
+        except Exception as exc:
+            gd_addr = f"error: {exc}"
+        try:
+            n_vt = len(self._rtti.vtables_for("cGcPlayer"))
+        except Exception as exc:
+            n_vt = f"error: {exc}"
+        hook_vt = self._mem.u64(self._player_ptr) if self._player_ptr else 0
+        gd_vt = self._mem.u64(gd_addr) if isinstance(gd_addr, int) and gd_addr else 0
+        print(
+            f"[AeroSkim] Player lookup: hook_ptr={hex(self._player_ptr)} (vt={hex(hook_vt)}) "
+            f"gameData.player={hex(gd_addr) if isinstance(gd_addr, int) else gd_addr} (vt={hex(gd_vt)}) "
+            f"rtti_cGcPlayer_vtables={n_vt} module={hex(self._rtti._base)}-{hex(self._rtti._end)} "
+            f"app={'OK' if gameData is not None and getattr(gameData, 'GcApplication', None) is not None else 'NONE'}"
+        )
+
     def print_diagnostics(self):
         now = time.perf_counter()
         pg, cg = self._resolve_globals()
@@ -2152,6 +2183,8 @@ class AeroSkimFlightMod(Mod):
             f"cam={'OK' if cam else 'NONE'} pg={'OK' if pg else 'NONE'} cg={'OK' if cg else 'NONE'} "
             f"water_speed={'OK' if self._water_speed.addr else 'NONE'} in_cockpit={self._in_cockpit}"
         )
+        if not p:
+            self._log_player_lookup()
 
     @staticmethod
     def _vec_len(vx: float, vy: float, vz: float) -> float:
@@ -2183,10 +2216,20 @@ class AeroSkimFlightMod(Mod):
         self._load_external_settings()
         player_globals, camera_globals = self._resolve_globals()
         player_ptr = self._resolve_player_ptr()
+
+        # F7 diagnostics must work even while the player has not been found yet.
+        diag_now = self._input.key_down(self._input.VK_F7)
+        if diag_now and not self._prev_f7:
+            self.print_diagnostics()
+        self._prev_f7 = diag_now
+
         if not player_ptr:
             if not self._warned_missing_ptrs and HAS_PYMHF:
                 self._warned_missing_ptrs = True
                 print("[AeroSkim] Waiting for NMS.py player/globals singletons...")
+            if HAS_PYMHF and now - getattr(self, "_last_wait_log", 0.0) > 10.0:
+                self._last_wait_log = now
+                self._log_player_lookup()
             return
 
         # 1) Pause / Cockpit / Focus safety check
@@ -2230,9 +2273,6 @@ class AeroSkimFlightMod(Mod):
                 self._engage_flight(now, camera_globals, player_globals, player_ptr)
         self._prev_f8 = inp["toggle_key"]
 
-        if inp["diag_key"] and not self._prev_f7:
-            self.print_diagnostics()
-        self._prev_f7 = inp["diag_key"]
 
         jump_now = inp["jump"]
         if jump_now and not self._prev_jump:
