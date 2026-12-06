@@ -64,6 +64,8 @@ test('generateStartFlightBat clears Python env vars and launches run_aeroskim_nm
   }
   // venv python path must be quoted (user profile paths often contain spaces)
   assert.match(bat, /set PYEXE="%LOCALAPPDATA%\\pymhf/);
+  // pymhf deps only have Windows wheels up to 3.13: prefer it over a newer default
+  assert.ok(bat.indexOf("py -3.13") < bat.indexOf('set "PYEXE=py -3"'));
 });
 
 test('generateDeployPythonScript deploys Launcher files outside pyMHF Mods folder', () => {

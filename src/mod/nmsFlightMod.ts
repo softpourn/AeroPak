@@ -3649,6 +3649,14 @@ if defined PYEXE goto :check_pkgs
 
 where py >nul 2>&1
 if errorlevel 1 goto :try_python
+rem pymhf/nmspy dependencies (dearpygui, pinned regex) only ship Windows wheels up to
+rem Python 3.13, so prefer 3.13 / 3.12 over a newer default interpreter.
+set "PYEXE=py -3.13"
+py -3.13 -c "pass" >nul 2>&1
+if not errorlevel 1 goto :check_pkgs
+set "PYEXE=py -3.12"
+py -3.12 -c "pass" >nul 2>&1
+if not errorlevel 1 goto :check_pkgs
 set "PYEXE=py -3"
 goto :check_pkgs
 
@@ -3667,7 +3675,9 @@ echo [INFO] Installing missing pymhf / nmspy packages...
 if errorlevel 1 (
   echo.
   echo [ERROR] pymhf / nmspy could not be installed or imported with %PYEXE%.
-  echo Try manually:  %PYEXE% -m pip install --upgrade pymhf nmspy
+  echo pymhf needs Python 3.12 or 3.13 on Windows; 3.14+ is not supported by its dependencies yet.
+  echo Install it with:  py install 3.13
+  echo then run this launcher again.
   goto :done
 )
 
@@ -3677,7 +3687,7 @@ goto :done
 
 :no_python
 echo [ERROR] Python 3 was not found in PATH.
-echo Install Python 3.11+ from https://www.python.org/downloads/ (check "Add Python to PATH")
+echo Install Python 3.13 from https://www.python.org/downloads/ (check "Add Python to PATH")
 echo and then double-click Start_AeroSkim_Flight.bat again.
 :done
 echo.
