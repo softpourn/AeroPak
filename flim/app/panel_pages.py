@@ -65,6 +65,10 @@ def _help_cruise(V):
     t1, t2, t3, far = _tiers(V)
     return f"Tier 1 ≈ {t1:.0f} km/s // tier 2 ≈ {t2:.0f} // tier 3 = {t3:.0f}. Long trips go up to {far:.0f} km/s."
 def _info_boom(V):
+    if V("boom", "mode") == "auto":
+        th = float(V("boom", "threshold"))
+        return (f"FIRES BY ITSELF AT {mps(th):,.0f} M/S  //  HELD WHILE YOU STAY ABOVE IT  //  "
+                f"SLOW TO {mps(th / 2):,.0f} M/S TO RE-ARM")
     return "PRESS CAPS LOCK = 1 BLAST  //  3 PER METER, EACH BIGGER  //  NEEDS OVER A QUARTER THROTTLE"
 def _info_cruise(V):
     return f"IN SPACE: PRESS CAPS LOCK FOR STAGE 1  //  HOLD IT FOR 2 AND 3  //  {K(V, 'back')} LOWERS IT"
@@ -138,6 +142,17 @@ ROWS = [
         "slider", (0, 60, 1), lambda v: "NEVER" if float(v) <= 0 else f"{float(v):.0f} S"),
     Row("POWERS", "burner", "flight", "afterburner_recharge", "Recharge time",
         "Seconds to refill from empty. It starts refilling 1 s after it stops burning.", "slider", (3, 60, 1), _secs(0)),
+    Row("POWERS", "sonic", "boom", "mode", "Boom",
+        "AUTO: one boom as you pass the threshold speed, its boost held while you stay above it; slow to half the "
+        "threshold to re-arm it. MANUAL: Caps Lock fires blasts from a meter.",
+        "choice", (("auto", "auto"), ("manual", "caps lock")), None),
+    Row("POWERS", "sonic", "boom", "threshold", "Threshold speed",
+        lambda V: f"The boom fires as you pass this ({kmh(V('boom', 'threshold')):,.0f} km/h) and re-arms below "
+                  f"half of it ({mps(float(V('boom', 'threshold')) / 2):,.0f} m/s). Boost gets you there.",
+        "slider", (20, 300, 1), _speed),
+    Row("POWERS", "sonic", "boom", "hold_boost", "Held boost",
+        "Thrust times this for as long as you stay above the threshold after a boom.",
+        "slider", (1.0, 2.5, 0.05), _times(2)),
     Row("POWERS", "sonic", "boom", "kick_scale", "Kick strength", _help_kick, "slider", (0.5, 2.0, 0.1), _times()),
     Row("POWERS", "sonic", "boom", "refill_time", "Meter refill",
         "Seconds for the boom meter to refill from empty.", "slider", (4, 60, 1), _secs(0)),
@@ -254,6 +269,9 @@ NEEDS = {
     ("camera", "motion_blur"): [_FX_ON], ("camera", "effects_strength"): [_FX_ON], ("camera", "camera_kicks"): [_FX_ON],
     ("effects", "warp_blur"): [(("effects", "warp_effects"), True, "Warp effects are off")],
     ("hud", "space_map"): [(("hud", "hud"), True, "The HUD is off")],
+    ("boom", "threshold"): [(("boom", "mode"), "auto", "Only for the automatic boom")],
+    ("boom", "hold_boost"): [(("boom", "mode"), "auto", "Only for the automatic boom")],
+    ("boom", "refill_time"): [(("boom", "mode"), "manual", "Only for Caps Lock blasts")],
     **{(env, k): [(("profiles", "auto"), True, "Flight profiles are off")]
        for env in ("planet", "space", "water") for k in ("default_speed", "top_speed", "boost", "acceleration")},
     **{k: [(("profiles", "auto"), False, "Set per place on PROFILES")]

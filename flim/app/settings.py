@@ -39,7 +39,8 @@ DEFAULTS = {
                    dive_boost=1.15, hard_brake_window=0.30,
                    pilot_flame=0.2,
                    hover_move_speed=10.0),
-    "boom": dict(charge_time=1.2, kick_scale=1.0, boost=6.0, refill_time=16.0),
+    "boom": dict(mode="auto", threshold=110.0, hold_boost=1.3,
+                 charge_time=1.2, kick_scale=1.0, boost=6.0, refill_time=16.0),
     "cruise": dict(top_speed_kms=200.0, tier_fill_time=2.0, drain_time=2.0, boost_cruise="yes"),
     # AeroPak: flight profiles, picked by where you are (auto = no: [flight]'s values everywhere)
     "profiles": dict(auto="yes"),
@@ -58,7 +59,8 @@ DEFAULTS = {
 KEY_SETTINGS = ("forward", "back", "left", "right", "fly_toggle", "climb", "descend", "afterburner",
                 "faster", "slower", "quit", "arm_toggle", "arsenal_toggle", "panel")
 MOVE_KEYS = ("forward", "back", "left", "right", "climb", "descend")
-CHOICES = {("flight", "afterburner_mode"): ("toggle", "hold"), ("effects", "pose"): ("jetpack", "ironman")}
+CHOICES = {("flight", "afterburner_mode"): ("toggle", "hold"), ("effects", "pose"): ("jetpack", "ironman"),
+           ("boom", "mode"): ("auto", "manual")}
 LEGACY = {("hud", "hud"): {"gauge": "yes", "classic": "yes"},
           ("sound", "interplanetary"): {"mine": "yes", "classic": "yes"}}
 RANGES = {("flight", "start_speed"): (1, 500), ("flight", "min_speed"): (1, 500),
@@ -73,6 +75,7 @@ RANGES = {("flight", "start_speed"): (1, 500), ("flight", "min_speed"): (1, 500)
           ("flight", "hover_move_speed"): (1.0, 60.0),
           ("boom", "charge_time"): (0.3, 5.0), ("boom", "kick_scale"): (0.0, 3.0), ("boom", "boost"): (1.0, 12.0),
           ("boom", "refill_time"): (2.0, 120.0),
+          ("boom", "threshold"): (10.0, 500.0), ("boom", "hold_boost"): (1.0, 3.0),
           ("cruise", "top_speed_kms"): (100.0, 450.0), ("cruise", "tier_fill_time"): (0.3, 5.0),
           ("cruise", "drain_time"): (0.3, 10.0),
           ("camera", "effects_strength"): (0.0, 2.0), ("sound", "hum_volume"): (0.0, 1.0)}

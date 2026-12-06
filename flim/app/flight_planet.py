@@ -127,6 +127,13 @@ SONIC_TAP = 1.0 / SONIC_SECTIONS
 SONIC_BIG = 0.7
 SONIC_MID = 0.3
 SONIC_COOLDOWN = SONIC_REFILL_TIME
+# AeroPak: the automatic sonic boom ([boom] mode = auto): it fires once as you pass the threshold speed,
+# kicks you forward, then holds a thrust boost and its speed effects until you slow below the re-arm speed
+SB_AUTO, SB_THRESHOLD, SB_HOLD = True, 110.0, 1.3
+SB_REARM = 0.5   # another boom only after slowing to half the threshold speed
+SB_END = 0.95    # the held boost and effects end just below the threshold
+SB_FX = 0.6
+MPS_LEVEL = 10.0 / 18.0 / 0.20
 FIRST_Q = 0.25
 PILOT_FLAME = 0.2
 CRUISE_MAX = 200000.0
@@ -1335,6 +1342,9 @@ def apply_settings(S):
     PILOT_FLAME = max(0.05, min(1.0, float(f.get("pilot_flame", PILOT_FLAME))))
     HOVER_MOVE_SPEED = max(1.0, min(60.0, float(f.get("hover_move_speed", HOVER_MOVE_SPEED))))
     b = S.boom
+    global SB_AUTO, SB_THRESHOLD, SB_HOLD
+    SB_AUTO = b.get("mode", "auto") == "auto"
+    SB_THRESHOLD, SB_HOLD = float(b.get("threshold", SB_THRESHOLD)), float(b.get("hold_boost", SB_HOLD))
     SONIC_BOOST, SONIC_CHARGE_TIME, SONIC_REFILL_TIME, SONIC_KICK_SCALE = (b["boost"], b["charge_time"],
                                                                           b["refill_time"], b["kick_scale"])
     c = S.cruise
@@ -1612,6 +1622,9 @@ def main():
         kb_ = caps_phys.down(now_) if caps_phys.ok(now_) else kbdown(SONIC_KEY)
         return bool(kb_) or SONIC_KEY in PAD.keys
     sonic_carry = False
+    sb_on, sb_armed = False, True
+    sonic_fx = 0.0
+    ip_boomed = 0
     brake_t, brake_tap = -9.0, -9.0
     sonic = 0.0
     cruise = False
@@ -2921,7 +2934,12 @@ def main():
                 rate_ = (cruise_fill_rate(cruise_lvl) if hold_up_ else 0.0) + (fin_ / CRUISE_DRAIN if fin_ < 0 else 0.0)
                 cruise_lvl, lvl_lock = cruise_level_step(cruise_lvl, rate_, dt, now, lvl_lock)
                 mark1_ = cruise_mark(cruise_lvl)
-                if mark1_ > mark0_:
+                if mark1_ == 0:
+                    ip_boomed = 0
+                if mark1_ > mark0_ and mark1_ <= ip_boomed:
+                    print(f"interplanetary threshold {mark0_} -> {mark1_} (boomed already this cruise)", flush=True)
+                elif mark1_ > mark0_:
+                    ip_boomed = mark1_
                     j_ = min(mark1_, len(IP_BOOM_SHOCK)) - 1
                     shock_seq, shock_k = shock_seq + 1, IP_BOOM_SHOCK[j_]
                     speedfx.punch(*IP_BOOM_PUNCH[j_])
@@ -2991,7 +3009,10 @@ def main():
                 audio.track_stop("ip_charge", IP_CHARGE_CUT)
                 ip_charge = False
             cruise_prev = cruise
-            if caps_press_ and not (space or cruise):
+            if caps_press_ and not (space or cruise) and SB_AUTO:
+                print(f"sonic boom: automatic -- it fires as you pass {SB_THRESHOLD * MPS_LEVEL:.0f} m/s "
+                      "(Suit Control > POWERS: boom mode manual brings Caps Lock back)", flush=True)
+            elif caps_press_ and not (space or cruise):
                 gate_ = THROTTLE_MODE and (reversing or fin_ < 0 or throttle <= SONIC_GATE)
                 if fwd is None:
                     pass
@@ -3025,6 +3046,34 @@ def main():
                     print(f"SONIC BOOM {i_}/{SONIC_SECTIONS} (+{kick_:.0f} m/s"
                           + ("" if sonic_carry else f", keys fw {fw:+.1f} st {st:+.1f} cl {cl:+.1f}")
                           + f"; meter {boom.meter * 100:.0f} %)", flush=True)
+            vn_sb_ = float(np.linalg.norm(v)) / MPS_LEVEL
+            if SB_AUTO and on and not (space or cruise or water) and fwd is not None:
+                if (sb_armed and not sb_on and vn_sb_ >= SB_THRESHOLD
+                        and not (THROTTLE_MODE and (reversing or fin_ < 0))):
+                    sb_on, sb_armed = True, False
+                    u_sb_ = v / max(1e-6, float(np.linalg.norm(v)))
+                    kick_ = SONIC_BLAST_KICK[-1] * SONIC_KICK_SCALE * ((KICK_SPEED or SPEED) / 18.0)
+                    v = v + u_sb_ * kick_
+                    sonic_t, sonic_k, sonic_carry, sonic = now, 1.0, float(np.dot(u_sb_, fwd)) > 0.7, 1.0
+                    shock_seq, shock_k = shock_seq + 1, SONIC_BLAST_SHOCK[-1]
+                    speedfx.punch(*SONIC_BLAST_PUNCH[-1])
+                    warpfx_blast(SONIC_SECTIONS)
+                    warpfx_boom(SONIC_BLAST_SHOCK[-1])
+                    PAD.buzz(*SONIC_BLAST_RUMBLE[-1])
+                    sfx_any(*SONIC_BLAST_SOUNDS[-1])
+                    print(f"SONIC BOOM at {vn_sb_ * MPS_LEVEL:.0f} m/s (+{kick_:.0f} m/s; its boost holds above "
+                          f"{SB_THRESHOLD * SB_END * MPS_LEVEL:.0f} m/s)", flush=True)
+                if sb_on and vn_sb_ < SB_THRESHOLD * SB_END:
+                    sb_on = False
+                    print(f"sonic boom over (slow below {SB_THRESHOLD * SB_REARM * MPS_LEVEL:.0f} m/s to re-arm it)",
+                          flush=True)
+                if not sb_armed and not sb_on and vn_sb_ < SB_THRESHOLD * SB_REARM:
+                    sb_armed = True
+                    print("sonic boom re-armed", flush=True)
+            else:
+                sb_on = False
+                if not on:
+                    sb_armed = True  # landing re-arms it
             if sonic > 0.0 and sonic_carry and fw <= 0:
                 fw = 1
             if fw < 0 and now - brake_t < BRAKE_TIME:
@@ -3036,6 +3085,9 @@ def main():
                 if dive:
                     cue("dive_on")
             boost = (AFTERBURNER if burning else 1.0) * (DIVE_SPEED if dive else 1.0) * (1.0 + (SONIC_BOOST - 1.0) * sonic)
+            if sb_on:
+                boost *= SB_HOLD
+            sonic_fx = max(sonic, SB_FX) if sb_on else sonic
             v, want = fly_step(v, dt, fwd, right, cam_up, up, fw, st, cl, boost, 1.0 - (1.0 - SONIC_DRAG) * sonic,
                                (SPACE_DRAG_THRUST, SPACE_DRAG_COAST) if space else None,
                                None if space or not THROTTLE_MODE else HOVER_MOVE_SPEED)
@@ -3453,7 +3505,7 @@ def main():
                                             "land and double-tap Space again") + ")", flush=True)
                 continue
             warp_amt_ = cruise_fx * min(1.0, (float(np.linalg.norm(v)) / CRUISE_MAX) ** 0.35) if cruise_fx > 0 else 0.0
-            speedfx.update(dt, 1.0 if dive else 0.0, 1.0 if burning else 0.0, sonic, max(cruise_fx * 0.5, warp_amt_))
+            speedfx.update(dt, 1.0 if dive else 0.0, 1.0 if burning else 0.0, sonic_fx, max(cruise_fx * 0.5, warp_amt_))
             vp_ = (0.5, 0.5)
             if warp_amt_ > 0.0:
                 try:
@@ -3475,7 +3527,7 @@ def main():
                          cruise_h if (cruise and cruise_h is not None) else -1.0)
             water_cam.update(True)
             share(True, pull["dir"] if pull is not None and pull.get("dir") is not None else fwd, want, up,
-                  burning or sonic > 0 or cruise, v, dive, space, cruise,
+                  burning or sonic_fx > 0 or cruise, v, dive, space, cruise,
                   water and not space and water_speed.lifted)
             sinking = float(np.dot(v, up)) < -1.0
             if sinking and not stalled and float(np.dot(actual, up)) > 0.3 * float(np.dot(v, up)):
