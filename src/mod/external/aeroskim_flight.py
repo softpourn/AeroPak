@@ -82,14 +82,15 @@ def rotate(v, axis, ang):
     return add(add(mul(v, c), mul(cross(axis, v), s)), mul(axis, dot(axis, v) * (1.0 - c)))
 
 
-def slerp_dir(a, b, max_ang):
+def slerp_dir(a, b, max_ang, fallback_axis=(0.0, 1.0, 0.0)):
     ang = math.acos(max(-1.0, min(1.0, dot(a, b))))
     if ang < 1e-5:
         return b
     t = min(1.0, max_ang / ang)
     axis = unit(cross(a, b))
     if axis == (0.0, 0.0, 0.0):
-        return b
+        # Exactly opposite: turn around gradually about a perpendicular axis instead of snapping.
+        axis = unit(cross(a, fallback_axis), unit(cross(a, (1.0, 0.0, 0.0)), (0.0, 0.0, 1.0)))
     return unit(rotate(a, axis, ang * t), b)
 
 
@@ -271,6 +272,8 @@ class Flight:
         self.hdg = (0.0, 0.0, 1.0)
         self.yaw_off = 0.0
         self.cam_prev = None
+        self.aim = None
+        self.aim_jump_t = 0.0
 
     # -- settings
     def preset(self):
@@ -320,6 +323,7 @@ class Flight:
         if not airborne or length(self.v) < 1.0:
             self.v = add(self.v, mul(up, 6.0))
         self.throttle, self.yaw_off, self.boost_since = 0.0, 0.0, 0.0
+        self.aim, self.aim_jump_t = None, 0.0
         cam = unit(h["fwd"]) if h["flags"] & 16 else ()
         self.hdg = cam if cam else (unit(self.v) if length(self.v) > 1.0 else self.fwd)
         if self.opt("hold_space"):
@@ -556,6 +560,19 @@ class Flight:
         # Steering: the nose chases where you aim (the camera) at a limited, speed-dependent rate.
         cam = unit(h["fwd"]) if h["flags"] & 16 else ()
         if cam:
+            # At extreme speed the chase camera can fall behind and end up facing back at you; a
+            # >60 degree aim jump inside one tick isn't a mouse move, so hold the old aim through it.
+            if self.aim is not None and dot(cam, self.aim) < 0.5:
+                if not self.aim_jump_t:
+                    self.aim_jump_t = now
+                    log("camera flipped: holding heading")
+                if now - self.aim_jump_t < 1.0:
+                    cam = self.aim
+                else:
+                    self.aim_jump_t = 0.0
+            else:
+                self.aim_jump_t = 0.0
+            self.aim = cam
             if self.cam_prev is not None and dot(cam, self.cam_prev) < math.cos(math.radians(0.3)):
                 self.yaw_off *= math.exp(-4.0 * dt)  # aiming with the mouse takes over from A/D yaw
             self.cam_prev = cam
@@ -565,7 +582,7 @@ class Flight:
             self.yaw_off += yaw_in * side * math.radians(self.opt("ship_yaw_rate")) * dt
         aim = rotate(cam, up, self.yaw_off) if cam else self.hdg
         rate = math.radians(self.opt("ship_turn_rate")) * max(0.35, 1.0 - spd / max(1.0, pr["space_speed"] * 1.2))
-        self.hdg = slerp_dir(self.hdg, unit(aim, self.hdg), rate * dt)
+        self.hdg = slerp_dir(self.hdg, unit(aim, self.hdg), rate * dt, up)
 
         # Target speed from the throttle; boost overrides it and spools toward full speed.
         if boost and self.throttle >= 0.0:
