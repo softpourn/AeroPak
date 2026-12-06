@@ -3928,7 +3928,8 @@ def _rigid_arms(st, dt):
         fore_d = _slerp_dir(rig_f, brk_u, k_)
         palm_d = _slerp_dir(_scale(o_, -1.0), _scale(down, -1.0), k_)
         _solve_arm(st, hs[sd], (up_d, fore_d, _slerp_dir(down, brk_u, k_), palm_d),
-                   max(e, k_ * AIRBRAKE_ARMS))
+                   min(1.0, max(e * 3.0, k_)) * AIRBRAKE_ARMS)  # near-full weight: a half blend with the
+        # game's moving animation is what looked choppy (the air brake, at full weight, looked right)
     _rigid_legs(st, C, hl, hr, down, e)
     _cape_dump(st)
     if CAPE_TIGHT_ON:
@@ -3999,7 +4000,7 @@ def _point_joint(st, j, PW, child, tdir, w):
 BRAKE_PITCH_MAX = 72.0  # AeroPak: the most you lean forward while braking (90 = flat; above = head down)
 TURN_ARM_ACC = 25.0     # sideways acceleration (m/s^2) at which the inside arm is fully out in a turn
 TURN_ARM_OUT = 0.55
-TURN_ARM_EASE = 0.35
+TURN_ARM_EASE = 0.6
 AIRBRAKE_MIN = 8.0     # AeroPak: m/s below which braking no longer spreads you out
 AIRBRAKE_EASE = 0.25
 AIRBRAKE_SPREAD = 0.28  # how wide the legs open for the air brake
