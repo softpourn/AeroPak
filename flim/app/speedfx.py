@@ -12,8 +12,8 @@ CAM = G + 0x1250
 BACK_MIN, BACK_MAX = CAM + 0x20, CAM + 0x1C
 FOV = G + 0x5090
 SHIPPED = {BACK_MIN: 4.0, BACK_MAX: 7.2, FOV: 70.0}
-GFX_FOV_BLOCK = 0xAC
-GFX_BLUR = 0xC8
+GFX_FOV_BLOCK = O.layout("speedfx.GFX_FOV_BLOCK", 0xAC)  # cTkGraphicsSettings.FoVInShip
+GFX_BLUR = O.layout("speedfx.GFX_BLUR", 0xC8)  # cTkGraphicsSettings.MotionBlurStrength
 try:
     import flim_paths
     SETTINGS = flim_paths.graphics_settings_file() or Path("TKGRAPHICSSETTINGS.MXML")

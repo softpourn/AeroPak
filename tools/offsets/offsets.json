@@ -1,11 +1,12 @@
 {
-  "generated": "2026-12-06T14:37:37",
+  "generated": "2026-12-06T14:54:49",
   "mode": "static",
   "game": {
     "exe": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\No Man's Sky\\Binaries\\NMS.exe",
     "pe_timestamp": "0x6B0DAD3A",
     "size_of_image": 125980672,
     "steam_buildid": "27085133",
+    "nms_build": "187408",
     "flim_reference_build": "185034"
   },
   "values": {
@@ -55,6 +56,8 @@
     "lookup.VT.cTkCharacterRigidBody": 56524432,
     "lookup.VT.cTkHavokCharacterController": 56520688,
     "lookupcam.G": 84202208,
+    "speedfx.GFX_BLUR": 204,
+    "speedfx.GFX_FOV_BLOCK": 176,
     "viewdir.DATA_PTR": 116877656,
     "viewdir.MGR_OFF": 9621056,
     "viewdir.MGR_VTABLE": 78786096,
@@ -338,6 +341,18 @@
       "status": "verified",
       "how": "old-exe RIP-relative references, 8/8 agree",
       "old_185034": "0x5043150"
+    },
+    "speedfx.GFX_BLUR": {
+      "value": "0xCC",
+      "status": "found",
+      "how": "NMS.py cTkGraphicsSettings.MotionBlurStrength",
+      "old_185034": "0xC8"
+    },
+    "speedfx.GFX_FOV_BLOCK": {
+      "value": "0xB0",
+      "status": "found",
+      "how": "NMS.py cTkGraphicsSettings.FoVInShip",
+      "old_185034": "0xAC"
     },
     "viewdir.DATA_PTR": {
       "value": "0x6F76958",

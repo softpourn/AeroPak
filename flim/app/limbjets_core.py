@@ -4065,10 +4065,20 @@ def _aligned(n, vals=None):
     if vals is not None:
         (ctypes.c_float * len(vals)).from_address(a)[:] = [float(x) for x in vals]
     return buf, a
+# Teleport method. "flim": FLIM 1.0.1's hand-built sequence below (default; every address it needs is
+# re-found for this build). "game": the game's own cGcPlayer::SetToPosition(player, cTkBigPos*, dir*, vel*),
+# a fallback if the hand-built sequence misbehaves on a newer build. Override with AEROPAK_TELEPORT=game.
+TELEPORT = os.environ.get("AEROPAK_TELEPORT", "flim").strip().lower()
+_SET_TO_POSITION = CFUNCTYPE(None, c_void_p, c_void_p, c_void_p, c_void_p)(BASE + RVA_SET_TO_POSITION)
 def player_to(player, world, look, vel=(0.0, 0.0, 0.0), offset=None):
     off = list(offset) if offset is not None else _v(player + 0x350)
     loc = [world[i] - off[i] for i in range(3)]
     pk, pa = _aligned(32, loc + [0.0] + off + [1024.0])
+    if TELEPORT == "game":
+        dk, da = _aligned(16, list(look) + [0.0])
+        vk, va = _aligned(16, list(vel) + [0.0])
+        _SET_TO_POSITION(player, pa, da, va)
+        return
     data_ = c_uint64.from_address(BASE + CAM_DATA).value
     key = c_uint64.from_address(data_ + TP_DATA_REGION).value
     rg = _TP_REGION(BASE + TP_REGION_GLOBAL, key)

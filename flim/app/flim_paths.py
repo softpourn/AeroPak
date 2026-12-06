@@ -9,8 +9,19 @@ PKG = APP.parent if APP.name.lower() == "app" else APP
 INI = PKG / "settings.ini"
 STEAM_APPID = 275850
 GOG_ID = "1446213994"
-SUPPORTED_BUILD = "185034"
-SUPPORTED_STEAM_BUILDS = {"26540391"}
+def _offsets_game():
+    """The "game" block of offsets.json (which NMS.exe AeroPak's offset finder ran on), or {}."""
+    import json
+    for p in (APP / "offsets.json", APP.parents[1] / "tools" / "offsets" / "offsets.json"):
+        try:
+            return json.loads(p.read_text(encoding="utf-8")).get("game", {})
+        except (OSError, ValueError):
+            continue
+    return {}
+_GAME = _offsets_game()
+# FLIM 1.0.1 supported build 185034 (Steam 26540391) only; AeroPak supports whatever offsets.json was made for.
+SUPPORTED_BUILD = _GAME.get("nms_build") or "unknown (run tools/offsets/find_offsets.py)"
+SUPPORTED_STEAM_BUILDS = {str(_GAME["steam_buildid"])} if _GAME.get("steam_buildid") else set()
 MOD_FOLDER = "FlyLikeIronMan"
 DEV_MOD_FOLDERS = ()
 _ANIM_REL = Path("MODELS", "COMMON", "PLAYER", "PLAYERCHARACTER", "ANIMS", "JETPACK")

@@ -104,6 +104,9 @@ OLD = {
     "limbjets_core.TP_CTRL_TM": 0x575AD0,
     "limbjets_core.TP_REGION_GLOBAL": 0x5371260,
     "limbjets_core.TP_DATA_REGION": 0x72D088,
+    # small struct offsets that moved (cTkGraphicsSettings gained a field before the FoV block)
+    "speedfx.GFX_FOV_BLOCK": 0xAC,   # cTkGraphicsSettings.FoVInShip
+    "speedfx.GFX_BLUR": 0xC8,        # cTkGraphicsSettings.MotionBlurStrength
 }
 OLD_EXE_SHA1 = "fcb981a89e58656936556f097948aade7d14983c"  # build 185034, as FLIM's version_check.py records
 DEFAULT_OLD_EXE = r"C:\Modding\NMS_185034\NMS_185034.exe"
@@ -178,6 +181,12 @@ UNRESOLVED_CODE = {
        for n in ("TP_REGION", "TP_REGION_DEF", "TP_TO_LOCAL", "TP_PLAYER_POS", "TP_BODY_POS", "TP_BODY_VEL",
                  "TP_BODY_RB", "TP_RB_VEL", "TP_AFTER", "TP_CTRL_TM")},
 }
+
+# FLIM's other small struct offsets (player, weapon, jetpack component, camera manager/behaviour,
+# quick menu, solar system/planet, projectile data) were checked against the 185034 exe: vtable
+# functions paired slot by slot, and [reg+disp] use counts compared. All unchanged in 187408, so
+# FLIM's values stand. Only these moved:
+GFX_FIELDS = {"speedfx.GFX_FOV_BLOCK": "FoVInShip", "speedfx.GFX_BLUR": "MotionBlurStrength"}
 
 APP_MPDATA = 0x38          # cGcApplication::mpData (NMS.py)
 PLAYER_ROOT_NODE = 0xE0    # cGcPlayer::mRootNode (NMS.py), a TkHandle
@@ -432,6 +441,12 @@ def static_phase(img: PEImage, res: Results, old_exe=None):
                 res.set(key, hits[0], "found", f"NMS.py signature {cls}.{meth}")
             else:
                 res.missing(key, f"NMS.py sig {cls}.{meth}", f"{len(hits)} matches")
+        gfx = nmspy_struct_offsets(exported_src + "\n" + types_src, "cTkGraphicsSettings")
+        for key, field in GFX_FIELDS.items():
+            if field in gfx:
+                res.set(key, gfx[field], "found", f"NMS.py cTkGraphicsSettings.{field}")
+            else:
+                res.missing(key, "NMS.py cTkGraphicsSettings", f"no field {field}")
     code = CodeIndex(img)
     find_jetpack_hooks(img, rtti, code, res)
     find_quick_menu_add(img, code, res)
@@ -1146,8 +1161,9 @@ def live_phase(live: Live, img: PEImage, rtti: Rtti, exported_src, res: Results)
     else:
         res.missing("lookup.RES_MGR", "global scan")
 
-    # FLIM's own test: the object holds FoVInShip, FoVInShipFP, FoVOnFoot, FoVOnFootFP at +0xAC,
-    # as saved in SETTINGS/TKGRAPHICSSETTINGS.MXML next to NMS.exe.
+    # FLIM's own test: the object holds FoVInShip, FoVInShipFP, FoVOnFoot, FoVOnFootFP at the FoV
+    # block (+0xAC in 185034, +0xB0 now), as saved in SETTINGS/TKGRAPHICSSETTINGS.MXML next to NMS.exe.
+    fov_off = res.get("speedfx.GFX_FOV_BLOCK") or OLD["speedfx.GFX_FOV_BLOCK"]
     fov = None
     try:
         txt = open(os.path.join(os.path.dirname(img.path), "SETTINGS", "TKGRAPHICSSETTINGS.MXML"),
@@ -1156,9 +1172,10 @@ def live_phase(live: Live, img: PEImage, rtti: Rtti, exported_src, res: Results)
         fov = struct.pack("<4f", get("FoVInShip"), get("FoVInShipFP"), get("FoVOnFoot"), get("FoVOnFootFP"))
     except Exception:
         pass
-    r = scan_globals(OLD["lookup.GFX_SETTINGS"], lambda m: live.read(m + 0xAC, 16) == fov, key="lookup.GFX_SETTINGS") if fov else None
+    r = scan_globals(OLD["lookup.GFX_SETTINGS"], lambda m: live.read(m + fov_off, 16) == fov, key="lookup.GFX_SETTINGS") if fov else None
     if r:
-        res.set("lookup.GFX_SETTINGS", r, "verified", "global -> object with the settings-file FoV block at +0xAC")
+        res.set("lookup.GFX_SETTINGS", r, "verified", f"global -> object with the settings-file FoV block at +{fov_off:#x}")
+        res.set("speedfx.GFX_FOV_BLOCK", fov_off, "verified", "settings-file FoV values found there live")
     else:
         res.set("lookup.GFX_SETTINGS", OLD["lookup.GFX_SETTINGS"] + gshift, "predicted",
                 "old + DATA_PTR shift (no RTTI-named graphics object found nearby)")
@@ -1232,6 +1249,12 @@ def attach():
     return pm, mod.lpBaseOfDll, mod.SizeOfImage, path
 
 
+def nms_build(img: PEImage):
+    """The game's own build number: the one 6-digit build string in the exe (e.g. "187408")."""
+    found = set(re.findall(rb"\x00(1[5-9]\d{4})\x00", bytes(img.mem)))
+    return found.pop().decode() if len(found) == 1 else None
+
+
 def steam_build():
     try:
         txt = open(STEAM_MANIFEST, encoding="utf-8", errors="replace").read()
@@ -1275,7 +1298,7 @@ def main():
         "generated": _dt.datetime.now().isoformat(timespec="seconds"),
         "mode": mode,
         "game": {"exe": exe, "pe_timestamp": f"0x{img.timestamp:08X}", "size_of_image": img.size_of_image,
-                 "steam_buildid": steam_build(), "flim_reference_build": "185034"},
+                 "steam_buildid": steam_build(), "nms_build": nms_build(img), "flim_reference_build": "185034"},
         "values": {k: v["value"] for k, v in sorted(res.items.items())},
         "report": {k: {kk: (hx(vv) if isinstance(vv, int) and not isinstance(vv, bool) else vv)
                        for kk, vv in v.items()} for k, v in sorted(res.items.items())},
