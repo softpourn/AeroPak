@@ -184,7 +184,7 @@ def control_card():
         f"  {n('climb') + ' / ' + n('descend'):<26} climb / descend",
         f"  {'hold ' + n('afterburner'):<26} boost (in space: hold to charge and raise the warp)",
         f"  {'sonic boom':<26} fires by itself as you pass the threshold speed (Suit Control > POWERS)",
-        f"  {'CAPS LOCK in space':<26} warp: press = stage 1, hold = stages 2 / 3 ({n('back')}: down)",
+        f"  {'hold SPACE in space':<26} warp (the game's pulse drive): stage 1, keep holding = 2 / 3 ({n('back')}: down)",
         f"  {'double-tap ' + n('back'):<26} hard brake",
         f"  {'G / hold G':<26} weapons: flying, the multi-tool fires your STARSHIP's",
         f"  {n('arsenal_toggle'):<26} starship weapons / your multi-tool as it is",

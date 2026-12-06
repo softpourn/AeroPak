@@ -100,7 +100,8 @@ DIVE_SPEED = 1.15
 AB_FUEL_TIME = 10.0
 AB_RECHARGE_TIME = 15.0
 AB_RECHARGE_DELAY = 1.0
-SONIC_KEY = "CAPS"
+SONIC_KEY = "CAPS"  # AeroPak: now only the pad's warp button's internal name; the keyboard uses Space (held)
+PULSE_HOLD = 0.25
 SONIC_KICK = 60.0
 SONIC_KICK_CURVE = 0.6
 SONIC_BOOST = 6.0
@@ -1615,12 +1616,20 @@ def main():
     sonic_t = -99.0
     sonic_k = 1.0
     boom = SonicBlast()
-    caps_phys = PhysicalKey(VK[SONIC_KEY])
+    caps_phys = PhysicalKey(0x20)
+    pulse_since = [None]
     def caps_key_down(now_):
+        """AeroPak: the warp key is the game's pulse drive -- Space held (PULSE_HOLD s, so a double-tap of
+        Space to stop flying never charges it), or the pad's warp button. Caps Lock is no longer used."""
         if not FG[0]:
+            pulse_since[0] = None
             return False
-        kb_ = caps_phys.down(now_) if caps_phys.ok(now_) else kbdown(SONIC_KEY)
-        return bool(kb_) or SONIC_KEY in PAD.keys
+        kb_ = caps_phys.down(now_) if caps_phys.ok(now_) else kbdown("SPACE")
+        if kb_:
+            pulse_since[0] = pulse_since[0] or now_
+        else:
+            pulse_since[0] = None
+        return (kb_ and now_ - pulse_since[0] >= PULSE_HOLD) or SONIC_KEY in PAD.keys
     sonic_carry = False
     sb_on, sb_armed = False, True
     sonic_fx = 0.0
@@ -2779,7 +2788,7 @@ def main():
                 else:
                     SPEED = throttle_speed(throttle)
                     fw = 1.0 if throttle > 0.0 else 0.0
-                if (not space and fin_ >= 0 and not reversing and not ab_locked and down("SHIFT")
+                if (fin_ >= 0 and not reversing and not ab_locked and down("SHIFT") and not cruise
                         and SET.flight["afterburner_mode"] == "hold"):
                     # AeroPak: holding boost flies at full boost speed from any throttle (a hover included),
                     # like a ship's boost; letting go eases back to the throttle's speed
@@ -2891,8 +2900,8 @@ def main():
                 sfx("afterburner_on")
                 speedfx.punch(4.0, 0.5, 0.5)
             burn_was = burning
-            raw_caps_ = caps_key_down(now)
-            if space and SET.cruise.get("boost_cruise", True) and down("SHIFT"):
+            raw_caps_ = caps_key_down(now) and (space or cruise)
+            if space and SET.cruise.get("boost_cruise", False) and down("SHIFT"):
                 raw_caps_ = True  # AeroPak: in space, holding boost charges and raises the interplanetary cruise
             boom.rearm = SONIC_REARM_HOOK if caps_phys.ok(now) else SONIC_REARM
             caps_press_ = boom.key(now, raw_caps_)
@@ -3011,7 +3020,7 @@ def main():
             cruise_prev = cruise
             if caps_press_ and not (space or cruise) and SB_AUTO:
                 print(f"sonic boom: automatic -- it fires as you pass {SB_THRESHOLD * MPS_LEVEL:.0f} m/s "
-                      "(Suit Control > POWERS: boom mode manual brings Caps Lock back)", flush=True)
+                      "(settings.ini [boom] mode = manual for the pad's blasts)", flush=True)
             elif caps_press_ and not (space or cruise):
                 gate_ = THROTTLE_MODE and (reversing or fin_ < 0 or throttle <= SONIC_GATE)
                 if fwd is None:

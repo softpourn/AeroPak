@@ -41,7 +41,7 @@ DEFAULTS = {
                    hover_move_speed=10.0),
     "boom": dict(mode="auto", threshold=110.0, hold_boost=1.3,
                  charge_time=1.2, kick_scale=1.0, boost=6.0, refill_time=16.0),
-    "cruise": dict(top_speed_kms=200.0, tier_fill_time=2.0, drain_time=2.0, boost_cruise="yes"),
+    "cruise": dict(top_speed_kms=200.0, tier_fill_time=2.0, drain_time=2.0, boost_cruise="no"),
     # AeroPak: flight profiles, picked by where you are (auto = no: [flight]'s values everywhere)
     "profiles": dict(auto="yes"),
     "planet": dict(default_speed=18.0, top_speed=80.0, boost=2.4, acceleration=2.5),
