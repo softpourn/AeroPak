@@ -1338,6 +1338,7 @@ class _InputPoller:
     VK_F = 0x46
     VK_F5 = 0x74
     VK_F6 = 0x75
+    VK_F7 = 0x76
     VK_F8 = 0x77
 
     def __init__(self):
@@ -1374,6 +1375,7 @@ class _InputPoller:
         out = {
             "jump": self.key_down(self.VK_SPACE),
             "toggle_key": self.key_down(self.VK_F8),
+            "diag_key": self.key_down(self.VK_F7),
             "preset_cycle": self.key_down(self.VK_F5),
             "pose_cycle": self.key_down(self.VK_F6),
             "boost": self.key_down(self.VK_SHIFT) or self.key_down(self.VK_B),
@@ -1464,6 +1466,7 @@ class AeroSkimFlightMod(Mod):
         self._flight_on_since = 0.0
         self._prev_jump = False
         self._prev_f8 = False
+        self._prev_f7 = False
         self._prev_f5 = False
         self._prev_f6 = False
         self._last_jump_down = 0.0
@@ -2111,20 +2114,26 @@ class AeroSkimFlightMod(Mod):
             self.state.allow_experimental_facing_write = not self.state.allow_experimental_facing_write
             print(f"[AeroSkim] Experimental facing write -> {self.state.allow_experimental_facing_write}")
 
-        @gui_button("Print Runtime Diagnostics")
+        @gui_button("Print Runtime Diagnostics (F7)")
         def gui_print_diagnostics(self):
-            now = time.perf_counter()
-            pg, cg = self._resolve_globals()
-            p = self._resolve_player_ptr()
-            v = self._resolve_body_vel_ptr(p, now) if p else 0
-            cam = self._resolve_cam_axes(now)
-            cs = self._read_char_state(p)
-            print(
-                f"[AeroSkim Diagnostics] player={hex(p)} body={hex(self._body_ptr)} vel_ptr={hex(v)} "
-                f"comp={hex(self._comp_ptr)} (verified={self._comp_verified}) "
-                f"cam={'OK' if cam else 'NONE'} pg={'OK' if pg else 'NONE'} cg={'OK' if cg else 'NONE'} "
-                f"water_speed={'OK' if self._water_speed.addr else 'NONE'} char_state={cs}"
-            )
+            self.print_diagnostics()
+
+    def print_diagnostics(self):
+        now = time.perf_counter()
+        pg, cg = self._resolve_globals()
+        p = self._resolve_player_ptr()
+        v = self._resolve_body_vel_ptr(p, now) if p else 0
+        cam = self._resolve_cam_axes(now)
+        cs = self._read_char_state(p)
+        vel = self._mem.vec3(v) if v else None
+        print(
+            f"[AeroSkim Diagnostics] flight={'ON' if self.state.ship_flight_mode else 'OFF'} "
+            f"char_state={cs} player={hex(p)} body={hex(self._body_ptr)} vel_ptr={hex(v)} "
+            f"vel={tuple(round(x, 2) for x in vel) if vel else None} "
+            f"comp={hex(self._comp_ptr)} (verified={self._comp_verified}) "
+            f"cam={'OK' if cam else 'NONE'} pg={'OK' if pg else 'NONE'} cg={'OK' if cg else 'NONE'} "
+            f"water_speed={'OK' if self._water_speed.addr else 'NONE'} in_cockpit={self._in_cockpit}"
+        )
 
     @staticmethod
     def _vec_len(vx: float, vy: float, vz: float) -> float:
@@ -2192,6 +2201,10 @@ class AeroSkimFlightMod(Mod):
             else:
                 self._engage_flight(now, camera_globals, player_globals, player_ptr)
         self._prev_f8 = inp["toggle_key"]
+
+        if inp["diag_key"] and not self._prev_f7:
+            self.print_diagnostics()
+        self._prev_f7 = inp["diag_key"]
 
         jump_now = inp["jump"]
         if jump_now and not self._prev_jump:
