@@ -1,0 +1,6 @@
+{
+  "name": "AeroSkim NMS Flight Studio",
+  "description": "Modern No Man's Sky ship-like jetpack flight mod generator, physics sandbox, and AMUMSS mod script builder.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
