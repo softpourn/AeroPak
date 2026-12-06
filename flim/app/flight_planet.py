@@ -3747,7 +3747,8 @@ def main():
             force_, supp_ = 0, 0x3F
         PAD_SHARE.write(PAD, 0, force=force_, suppress=supp_, act=ROUTE.bits(now))
         thr_fl_ = ((8 if space else 0) | (16 if cruise else 0) | (64 if suspended else 0)
-                   | (256 if on and skimming else 0))
+                   | (256 if on and skimming else 0)
+                   | (32 if on and (ip_charge or (down("SHIFT") and not cruise)) else 0))  # AeroPak: charging: lean in
         if on and THROTTLE_MODE:
             if reversing:
                 thr_fl_ |= 2

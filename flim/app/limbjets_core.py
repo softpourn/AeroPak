@@ -1899,6 +1899,7 @@ THR_FMT = "<dffffI"
 THR_AHEAD, THR_REVERSING, THR_BRAKING, THR_SPACE = 1, 2, 4, 8
 THR_CRUISE, THR_SUSPENDED, THR_FLYING = 16, 64, 128
 THR_SKIM = 256
+THR_CHARGE = 32  # AeroPak: boost held or the warp charging: the body leans into forward flight
 THR_STALE = 0.5
 QUARTER_PITCH = 45.0
 QUARTER_PITCH_LOW = 8.0
@@ -3076,6 +3077,9 @@ def pose(st, comp, flying):
     if flying:
         kd = lambda vk: 1 if _key(vk) & 0x8000 else 0
         kf, ks, kv = kd(0x57) - kd(0x53), kd(0x44) - kd(0x41), kd(0x52) - kd(0x46)
+        thr_c_ = _throttle()
+        if kf <= 0 and thr_c_ is not None and thr_c_[4] & THR_CHARGE:
+            kf = 1  # AeroPak: boosting or charging the warp: into forward flight before you shoot off
         ve = _add(vel, _scale(st.pose_acc, ACC_LEAD))
         vf, vr, vu = _dot(ve, fwd), _dot(ve, right), _dot(ve, up)
         hs = math.hypot(vf, vr)
