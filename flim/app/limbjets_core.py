@@ -3928,6 +3928,13 @@ def _rigid_arms(st, dt):
         if back_ is not None:
             u_ = _norm(_add(u_, _scale(back_, ARM_BACK)))[0]
         palm_d = _norm(_add(_scale(down, -0.8), _scale(o_, -0.35)))[0]
+        # faster still, they pin in along the sides (palms to the thighs)
+        pk_ = min(1.0, max(0.0, (e - ARM_PIN_FROM) / (1.0 - ARM_PIN_FROM)))
+        pk_ = pk_ * pk_ * (3 - 2 * pk_)
+        if pk_ > 0.0:
+            pin_ = _norm(_add(down, _scale(o_, 0.06)))[0]
+            u_ = _slerp_dir(u_, pin_, pk_)
+            palm_d = _slerp_dir(palm_d, _scale(o_, -1.0), pk_)
         _solve_arm(st, hs[sd], (u_, u_, u_, palm_d), min(1.0, e * 3.0) * AIRBRAKE_ARMS)
     _rigid_legs(st, C, hl, hr, down, e)
     _cape_dump(st)
@@ -4000,6 +4007,7 @@ BRAKE_PITCH_MAX = 72.0  # AeroPak: the most you lean forward while braking (90 =
 TURN_ARM_ACC = 25.0     # sideways acceleration (m/s^2) at which the inside arm is fully out in a turn
 TURN_ARM_OUT = 0.55
 TURN_ARM_EASE = 0.6
+ARM_PIN_FROM = 0.45    # past this share of the stiffening speed range the arms pin to the sides
 ARM_BACK = 0.18        # how far behind the hips the flight arms sit
 AIRBRAKE_MIN = 8.0     # AeroPak: m/s below which braking no longer spreads you out
 AIRBRAKE_EASE = 0.25
