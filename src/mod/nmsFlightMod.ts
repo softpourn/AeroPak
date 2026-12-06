@@ -3640,42 +3640,42 @@ if not exist "%LAUNCHER%" (
   exit /b 1
 )
 
-for %%P in ("%AEROSKIM_HOME%.venv-nmspy\\Scripts\\python.exe" "%LOCALAPPDATA%\\pymhf\\.venv\\Scripts\\python.exe") do (
-  if exist %%P (
-    %%P -c "import nmspy, pymhf" >nul 2>&1
-    if %errorlevel%==0 (
-      %%P -u "%LAUNCHER%" %*
-      goto :done
-    )
-  )
-)
+rem NOTE: errorlevel is checked with flat "if errorlevel" + goto, never %%errorlevel%%
+rem inside a ( ) block, because cmd expands %%errorlevel%% before the block runs.
+set "PYEXE="
+if exist "%AEROSKIM_HOME%.venv-nmspy\\Scripts\\python.exe" set PYEXE="%AEROSKIM_HOME%.venv-nmspy\\Scripts\\python.exe"
+if not defined PYEXE if exist "%LOCALAPPDATA%\\pymhf\\.venv\\Scripts\\python.exe" set PYEXE="%LOCALAPPDATA%\\pymhf\\.venv\\Scripts\\python.exe"
+if defined PYEXE goto :check_pkgs
 
 where py >nul 2>&1
-if %errorlevel%==0 (
-  py -3 -c "import nmspy, pymhf" >nul 2>&1
-  if %errorlevel%==0 (
-    py -3 -u "%LAUNCHER%" %*
-    goto :done
-  )
-  echo [INFO] Installing missing pymhf / nmspy packages for Python 3...
-  py -3 -m pip install --upgrade pymhf nmspy
-  py -3 -u "%LAUNCHER%" %*
-  goto :done
-)
+if errorlevel 1 goto :try_python
+set "PYEXE=py -3"
+goto :check_pkgs
 
+:try_python
 where python >nul 2>&1
-if %errorlevel%==0 (
-  python -c "import nmspy, pymhf" >nul 2>&1
-  if %errorlevel%==0 (
-    python -u "%LAUNCHER%" %*
-    goto :done
-  )
-  echo [INFO] Installing missing pymhf / nmspy packages for Python...
-  python -m pip install --upgrade pymhf nmspy
-  python -u "%LAUNCHER%" %*
+if errorlevel 1 goto :no_python
+set "PYEXE=python"
+
+:check_pkgs
+echo [INFO] Using Python: %PYEXE%
+%PYEXE% -c "import nmspy, pymhf" >nul 2>&1
+if not errorlevel 1 goto :launch
+echo [INFO] Installing missing pymhf / nmspy packages...
+%PYEXE% -m pip install --upgrade pymhf nmspy
+%PYEXE% -c "import nmspy, pymhf"
+if errorlevel 1 (
+  echo.
+  echo [ERROR] pymhf / nmspy could not be installed or imported with %PYEXE%.
+  echo Try manually:  %PYEXE% -m pip install --upgrade pymhf nmspy
   goto :done
 )
 
+:launch
+%PYEXE% -u "%LAUNCHER%" %*
+goto :done
+
+:no_python
 echo [ERROR] Python 3 was not found in PATH.
 echo Install Python 3.11+ from https://www.python.org/downloads/ (check "Add Python to PATH")
 echo and then double-click Start_AeroSkim_Flight.bat again.

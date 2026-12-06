@@ -52,6 +52,18 @@ test('generateStartFlightBat clears Python env vars and launches run_aeroskim_nm
   assert.match(bat, /run_aeroskim_nmspy\.py/);
   assert.match(bat, /\.venv-nmspy\\Scripts\\python\.exe/);
   assert.match(bat, /pip install --upgrade pymhf nmspy/);
+  // %errorlevel% inside a ( ) block is expanded before the block runs, so the import
+  // check always "passed" and pip install was skipped. Only bare uses outside blocks are safe.
+  const lines = bat.split(/\r?\n/);
+  let depth = 0;
+  for (const line of lines) {
+    if (depth > 0 && !/^\s*rem /i.test(line)) {
+      assert.doesNotMatch(line, /%errorlevel%/i, `errorlevel expanded inside block: ${line}`);
+    }
+    depth += (line.match(/\(\s*$/) ? 1 : 0) - (/^\s*\)/.test(line) ? 1 : 0);
+  }
+  // venv python path must be quoted (user profile paths often contain spaces)
+  assert.match(bat, /set PYEXE="%LOCALAPPDATA%\\pymhf/);
 });
 
 test('generateDeployPythonScript deploys Launcher files outside pyMHF Mods folder', () => {
