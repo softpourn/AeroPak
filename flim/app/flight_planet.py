@@ -2085,9 +2085,11 @@ def main():
         side_ = ka_ != kd_ and not kw_ and (not carried_ or quarter_)
         if quarter_:
             q_hands_until = now + QUARTER_HANDS_HOLD
-        animswap.update((idle_since is not None and now - idle_since >= HANDS_IDLE_DELAY) or quarter_
-                        or (on and now < q_hands_until),
+        im_ = SET.effects.get("pose", "jetpack") == "ironman"  # AeroPak: jetpack look = no hand / palm poses
+        animswap.update(im_ and ((idle_since is not None and now - idle_since >= HANDS_IDLE_DELAY) or quarter_
+                                 or (on and now < q_hands_until)),
                         legs_ if math.isfinite(legs_) else 0.0,
+                        {} if not im_ else
                         {"brake": 1.0 if on and ks_ and not (kw_ or ka_ or kd_) else 0.0,
                          "left": 1.0 if on and side_ and ka_ and not ks_ else 0.0,
                          "right": 1.0 if on and side_ and kd_ and not ks_ else 0.0,
