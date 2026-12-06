@@ -4,6 +4,7 @@ import threading
 import time
 WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN, WM_KEYUP, WM_SYSKEYUP = 13, 0x100, 0x104, 0x101, 0x105
 VK_SPACE, LLKHF_INJECTED = 0x20, 0x10
+FLIM_TAG = 0x464C494D  # keys.FLIM_TAG: keys FLIM injects itself
 user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
 class KBDLLHOOKSTRUCT(ctypes.Structure):
     _fields_ = [("vkCode", wt.DWORD), ("scanCode", wt.DWORD), ("flags", wt.DWORD),
@@ -31,14 +32,17 @@ class DoubleTap:
         if n_code == 0:
             self.last_any = time.perf_counter()
             k = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+            # AeroPak: only FLIM's own tagged keys are "injected" here. Steam Remote Play injects the player's
+            # real keys, and FLIM 1.0.1 ignored all of them, so double-tap Space never worked over a stream.
+            ours = bool(k.flags & LLKHF_INJECTED) and k.dwExtraInfo == FLIM_TAG
             if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
-                if k.flags & LLKHF_INJECTED:
+                if ours:
                     self.injected_down.add(k.vkCode)
                 else:
                     self.last_key = self.last_any
             else:
                 self.injected_down.discard(k.vkCode)
-            if k.vkCode == self.vk and not (k.flags & LLKHF_INJECTED):
+            if k.vkCode == self.vk and not ours:
                 if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
                     if not self._held:
                         now = time.perf_counter()

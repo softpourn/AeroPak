@@ -25,6 +25,9 @@ class INPUT(ctypes.Structure):
     _anonymous_ = ("u",)
     _fields_ = [("type", wt.DWORD), ("u", _U)]
 ROUTE = [None]
+# AeroPak: FLIM's own synthetic keys carry this in dwExtraInfo, so the double-tap detector can tell them from
+# keys another program injects for the player (Steam Remote Play sends every streamed key as an injected one).
+FLIM_TAG = 0x464C494D
 def mouse_move(dx, dy=0):
     i = INPUT(type=0)
     i.mi = MOUSEINPUT(dx, dy, 0, 0x0001, 0, None)
@@ -67,7 +70,7 @@ def _send(name, up):
 def raw_send(name, up):
     i = INPUT(type=1)
     flags = KEYEVENTF_SCANCODE | (KEYEVENTF_KEYUP if up else 0) | (0x0001 if name in EXTENDED else 0)
-    i.ki = KEYBDINPUT(0, SCAN[name], flags, 0, None)
+    i.ki = KEYBDINPUT(0, SCAN[name], flags, 0, FLIM_TAG)
     user32.SendInput(1, ctypes.byref(i), ctypes.sizeof(i))
 def press(*names):
     for n in names:

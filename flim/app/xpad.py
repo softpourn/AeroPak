@@ -171,11 +171,11 @@ PAD_NAMES = set(BUTTONS) | {"LT", "RT"}
 PAD_DEFAULTS = dict(
     enabled="yes",
     fly_toggle="A",
-    climb="B",
+    climb="Y",  # AeroPak: AeroSkim's layout, Y / X up / down, B boost
     descend="X",
     roll_left="LB",
     roll_right="RB",
-    afterburner="none",
+    afterburner="B",
     faster="RIGHT",
     slower="LEFT",
     sonic_boom="RS",
@@ -375,6 +375,9 @@ class FlightPad:
             if held and keymap.get(name):
                 keys.add(keymap[name])
         if flying and self._ab_flick and keymap.get("afterburner"):
+            keys.add(keymap["afterburner"])
+        ab_ = c["afterburner"]  # AeroPak: the boost button counts as held (hold-to-boost, and warp in space)
+        if flying and len(ab_) == 1 and ab_[0] not in qset and self._val(ab_) > 0.5 and keymap.get("afterburner"):
             keys.add(keymap["afterburner"])
         self.climb_held = flying and self._val(c["climb"]) > 0.5
         self.descend_held = flying and self._val(c["descend"]) > 0.5

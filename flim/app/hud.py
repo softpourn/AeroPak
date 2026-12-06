@@ -138,8 +138,13 @@ def idle_state():
 def unpack_hud(buf, offset=0):
     (t, flags, fuel, charge, sonic, spd, stage, prog, since, build, thr, lvl, shn,
      shk) = struct.unpack_from(HUD_FMT, buf, offset)
+    try:  # AeroPak: time to arrival (flight_planet.arrival), -1 when nothing is ahead
+        eta, eta_d = struct.unpack_from("<dd", buf, offset + 104)
+    except Exception:
+        eta, eta_d = -1.0, -1.0
     return t, dict(flags=flags, fuel=fuel, charge=charge, sonic=sonic, stage=stage, prog=prog, since=since,
-                   speed=spd, dist=-1.0, build=build, throttle=thr, cruise=lvl, shock_n=shn, shock_k=shk)
+                   speed=spd, dist=-1.0, build=build, throttle=thr, cruise=lvl, shock_n=shn, shock_k=shk,
+                   eta=eta, eta_dist=eta_d)
 def _toward(a, want, dt, secs):
     return a + max(-dt / secs, min(dt / secs, want - a))
 class Overlay:
@@ -675,6 +680,13 @@ def speed_text(v):
     except (TypeError, ValueError):
         v = 0.0
     return f"{int(round(v)) if math.isfinite(v) and v > 0.0 else 0:,} U/S"
+def eta_text(s):
+    """AeroPak: "ARRIVAL 42 S", "ARRIVAL 3:05", "ARRIVAL 1:02:09"."""
+    s = int(round(s))
+    if s < 60:
+        return f"ARRIVAL {s} S"
+    h, m, sec = s // 3600, s // 60 % 60, s % 60
+    return f"ARRIVAL {h}:{m:02d}:{sec:02d}" if h else f"ARRIVAL {m}:{sec:02d}"
 def merge_warpfx(st, buf, now):
     if not st.get("flags", 0) & F_CRUISE:
         return st
@@ -720,6 +732,9 @@ class SpeedReadout:
             self.hover = self.v <= HOVER_OUT if self.hover else self.v < HOVER_IN
         mode = "reverse" if reverse else "hover" if self.hover else "speed"
         text = "REVERSE MODE" if reverse else "HOVER MODE" if self.hover else speed_text(self.v)
+        eta = self._num(st.get("eta", -1.0), -1.0)
+        if mode == "speed" and 0.0 < eta < 99 * 3600:
+            text += "	" + eta_text(eta)
         if text != self.text and (mode != self.mode or now - self.t_text >= 1.0 / SPEED_HZ - 1e-6):
             self.text, self.t_text = text, now
         self.mode = mode
@@ -969,8 +984,12 @@ class Gauge:
             self.sp_fonts = tuple(font(max(6, int(round(px * s))), style) for px, style in
                                   zip(SPEED_PX, ("SemiBold Condensed", "SemiLight Condensed", "SemiBold Condensed")))
         fn, fu, fw = self.sp_fonts
+        full = text
+        text, _, extra = text.partition("	")
         if text.endswith(" U/S"):
             runs, sep = [(text[:-4], fn, WHITE, 0.0, 255), ("U/S", fu, WHITE, 1.5 * s, 210)], 6.0 * s
+            if extra:  # AeroPak: time to arrival after the speed
+                runs.append((extra, fu, (150, 220, 255), 1.5 * s, 235))
         else:
             runs, sep = [(text, fw, SPEED_WORD_COLS.get(text, WHITE), 2.5 * s, 255)], 0.0
         m = ImageDraw.Draw(Image.new("L", (1, 1)))
@@ -998,7 +1017,7 @@ class Gauge:
         out = Image.alpha_composite(Image.fromarray(back, "RGBA"), txt)
         ax, ay = self.sp_at
         res = (out, int(round(ax - pad - tw / 2.0)), int(round(ay - base)))
-        self.sp_img = (text, res)
+        self.sp_img = (full, res)
         return res
 def _runs(text, f_text, f_key, col, gap=0.0):
     out, i = [], 0

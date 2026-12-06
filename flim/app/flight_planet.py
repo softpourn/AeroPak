@@ -567,6 +567,31 @@ def obstacles():
     except Exception:
         return None
     return t_, [(np.array(vals[4 * i:4 * i + 3]), vals[4 * i + 3]) for i in range(n_)]
+ARRIVAL_CONE = math.cos(math.radians(25.0))
+ARRIVAL_MIN_SPEED = 50.0
+def arrival(v):
+    """AeroPak: (seconds, surface distance) to the planet or station ahead along v, or (-1, -1).
+    Ahead = within 25 degrees of the flight direction; the nearest such surface wins."""
+    try:
+        ob = obstacles()
+        s = float(np.linalg.norm(v))
+        if ob is None or s < ARRIVAL_MIN_SPEED:
+            return -1.0, -1.0
+        d = v / s
+        best = None
+        for c, r in ob[1]:
+            dc = float(np.linalg.norm(c))
+            surf = dc - r
+            if surf <= 0.0 or dc <= 0.0:
+                continue
+            cos_ = float(d @ c) / dc
+            if cos_ < ARRIVAL_CONE:
+                continue
+            if best is None or surf < best[1]:
+                best = (surf / (s * cos_), surf)
+        return best if best is not None else (-1.0, -1.0)
+    except Exception:
+        return -1.0, -1.0
 def warpfx_share(strength, speed, vp=(0.5, 0.5), dist=-1.0):
     try:
         _WARPFX[0:48] = struct.pack("<6d", time.perf_counter(), strength, speed, vp[0], vp[1], dist)
@@ -850,7 +875,7 @@ _hud_proc = [None]
 _HUD_BOOT = [0, 0.0, 0.0]
 def hud(flying, burning=False, fuel=1.0, locked=False, charge=1.0, sonic=0.0, speed=0.0, right=False, brake=False,
         cruising=False, build=-1.0, throttle=0.0, cruise_level=0.0, shock_n=0, shock_size=1.0, gated=False,
-        refused=False):
+        refused=False, eta=-1.0, eta_dist=-1.0):
     try:
         _HUD[:struct.calcsize(_HUD_FMT)] = struct.pack(
             _HUD_FMT, time.perf_counter(), (1 if flying else 0) | (2 if burning else 0) | (4 if locked else 0)
@@ -859,6 +884,7 @@ def hud(flying, burning=False, fuel=1.0, locked=False, charge=1.0, sonic=0.0, sp
             | (256 if charge < SONIC_TAP and build < 0 else 0)
             | (1024 if gated else 0) | (2048 if refused else 0), fuel, charge, sonic, speed,
             *_HUD_BOOT, build, throttle, cruise_level, shock_n & 0xFFFFFFFF, shock_size)
+        _HUD[104:120] = struct.pack("<dd", eta, eta_dist)  # AeroPak: time to arrival
     except Exception:
         pass
 def hud_start():
@@ -2028,7 +2054,8 @@ def main():
             cruise_fx > 0.0, -1.0 if boom.build is None else boom.build, -1.0 if reversing else throttle, cruise_lvl,
             shock_seq, shock_k,
             gated=on and THROTTLE_MODE and not (space or cruise) and (reversing or fin_ < 0 or throttle <= SONIC_GATE),
-            refused=on and now - boom.refused_t < SONIC_REFUSED_SHOW)
+            refused=on and now - boom.refused_t < SONIC_REFUSED_SHOW,
+            **(dict(zip(("eta", "eta_dist"), arrival(v))) if on and space else {}))
         if on != center_on and shoulder.ok():
             center_on = on
             lookcam.center_delay(pm, shoulder.base, FLY_CENTER_DELAY if on else CAM_CENTER_DELAY)
@@ -2818,6 +2845,8 @@ def main():
                 speedfx.punch(4.0, 0.5, 0.5)
             burn_was = burning
             raw_caps_ = caps_key_down(now)
+            if space and SET.cruise.get("boost_cruise", True) and down("SHIFT"):
+                raw_caps_ = True  # AeroPak: in space, holding boost charges and raises the interplanetary cruise
             boom.rearm = SONIC_REARM_HOOK if caps_phys.ok(now) else SONIC_REARM
             caps_press_ = boom.key(now, raw_caps_)
             if cruise_prev and not cruise:

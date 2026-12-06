@@ -64,7 +64,7 @@ def _flag_reader(stop):
 def _release_space():
     try:
         if ctypes.windll.user32.GetAsyncKeyState(0x20) & 0x8000:
-            ctypes.windll.user32.keybd_event(0x20, 0x39, 0x0002 | 0x0008, 0)
+            ctypes.windll.user32.keybd_event(0x20, 0x39, 0x0002 | 0x0008, 0x464C494D)  # keys.FLIM_TAG
             log.info("the flight script stopped mid-flight: released the Space key it was holding")
     except Exception:
         pass
@@ -226,6 +226,15 @@ def refresh_before(st, this):
     st.effect = None
 REC_COUNT, REC_DATA, REC_SIZE = 0x624, 0x628, 0xF0
 REC_NODES = (0x0, 0x4, 0xC)
+def limb_flames_on():
+    """AeroPak: settings.ini [effects] limb_flames (default no: only the jetpack's own flames)."""
+    import configparser
+    cp = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=(";", "#"), strict=False)
+    try:
+        cp.read(os.path.join(os.path.dirname(ROOT), "settings.ini"), encoding="utf-8-sig")
+        return cp.get("effects", "limb_flames", fallback="no").strip().lower() in ("yes", "true", "1", "on")
+    except Exception:
+        return False
 def refresh_after(st, this):
     this = addr(this)
     st.in_refresh = False
@@ -237,7 +246,11 @@ def refresh_after(st, this):
     before = u32(this + REC_COUNT)
     st.limb_mid = st.roll_end = None
     st.sh_joints = []
-    add_limb_jets(st, this)
+    if limb_flames_on():
+        add_limb_jets(st, this)
+    elif not getattr(st, "limb_off_said", False):
+        st.limb_off_said = True
+        log.info("hand and boot flames off (settings.ini [effects] limb_flames = no): jetpack flames only")
     st.body_diag_at = time.perf_counter() + 3.0
     try:
         st.model_root = player_root(this) or getattr(st, "model_root", None)
