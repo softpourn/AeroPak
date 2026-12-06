@@ -6,7 +6,8 @@ import struct
 import threading
 import time
 from pathlib import Path
-G = 0x5043150
+import offsets as O
+G = O.G
 CAM = G + 0x1250
 BACK_MIN, BACK_MAX = CAM + 0x20, CAM + 0x1C
 FOV = G + 0x5090

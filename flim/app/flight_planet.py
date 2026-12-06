@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 import numpy as np
 import pymem
+import offsets as O
 import fastwrite
 import keys
 import animswap
@@ -266,7 +267,7 @@ CROSS_PITCH_EASE = 60.0
 CROSS_LEVEL_DONE = 1.0
 CROSS_MIN_HOLD = 0.6
 CROSS_LEAD = 0.025
-SPACE_CAM_CENTER = 0x5043150 + 0x2CE0 + 0x3C
+SPACE_CAM_CENTER = O.cam(0x5043150 + 0x2CE0 + 0x3C)
 SPACE_CAM_CENTER_SHIPPED = 2.2
 CAM_PLANET_LIMIT = 59.0
 PLANET_HOLD = 0.5
@@ -926,40 +927,40 @@ def share_keymap():
         pass
 class ShoulderCam:
     CAMS = (
-        (0x5043ECC, 0.4),
-        (0x50440EC, 0.55),
-        (0x50441FC, 0.65),
-        (0x504430C, 0.65),
-        (0x504441C, 0.8),
-        (0x504452C, 0.6),
-        (0x504463C, 0.7),
-        (0x504474C, 0.8),
-        (0x504485C, 0.2),
-        (0x504496C, 0.8),
-        (0x5044A7C, 1.0),
-        (0x5044C9C, 0.8),
-        (0x5044DAC, 0.6),
-        (0x5044EBC, 0.65),
-        (0x5044FCC, 0.4),
-        (0x504551C, 0.6),
-        (0x504562C, 0.8),
-        (0x504573C, 0.6),
-        (0x504584C, 0.4),
-        (0x504595C, 0.2),
-        (0x5045A6C, 1.5),
-        (0x5045B7C, 1.0),
-        (0x5045C8C, 0.4),
-        (0x5045D9C, 0.55),
-        (0x5045EAC, 0.8),
-        (0x5045FBC, 0.7),
-        (0x50460CC, 0.55),
-        (0x50461DC, 0.7),
-        (0x50463FC, 0.55),
+        (O.cam(0x5043ECC), 0.4),
+        (O.cam(0x50440EC), 0.55),
+        (O.cam(0x50441FC), 0.65),
+        (O.cam(0x504430C), 0.65),
+        (O.cam(0x504441C), 0.8),
+        (O.cam(0x504452C), 0.6),
+        (O.cam(0x504463C), 0.7),
+        (O.cam(0x504474C), 0.8),
+        (O.cam(0x504485C), 0.2),
+        (O.cam(0x504496C), 0.8),
+        (O.cam(0x5044A7C), 1.0),
+        (O.cam(0x5044C9C), 0.8),
+        (O.cam(0x5044DAC), 0.6),
+        (O.cam(0x5044EBC), 0.65),
+        (O.cam(0x5044FCC), 0.4),
+        (O.cam(0x504551C), 0.6),
+        (O.cam(0x504562C), 0.8),
+        (O.cam(0x504573C), 0.6),
+        (O.cam(0x504584C), 0.4),
+        (O.cam(0x504595C), 0.2),
+        (O.cam(0x5045A6C), 1.5),
+        (O.cam(0x5045B7C), 1.0),
+        (O.cam(0x5045C8C), 0.4),
+        (O.cam(0x5045D9C), 0.55),
+        (O.cam(0x5045EAC), 0.8),
+        (O.cam(0x5045FBC), 0.7),
+        (O.cam(0x50460CC), 0.55),
+        (O.cam(0x50461DC), 0.7),
+        (O.cam(0x50463FC), 0.55),
     )
-    DATA_PTR = 0x6F6C288
-    CAM_OBJ = 0x92ECC0
-    CAM_VTABLE = 0x4B1A1F0
-    RETARGET = 0x81C
+    DATA_PTR = O.DATA_PTR
+    CAM_OBJ = O.layout("flight_planet.CAM_OBJ", 0x92ECC0)  # guarded by the CAM_VTABLE check
+    CAM_VTABLE = O.rva("flight_planet.CAM_VTABLE")
+    RETARGET = O.layout("flight_planet.RETARGET", 0x81C)
     def __init__(self):
         self.addrs, self.side = [], 1.0
         try:

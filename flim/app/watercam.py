@@ -1,6 +1,7 @@
 import time
-AIRBORNE = 0x504441C
-WATER = (0x5045D9C, 0x50460CC, 0x50463FC)
+import offsets as O
+AIRBORNE = O.cam(0x504441C)
+WATER = (O.cam(0x5045D9C), O.cam(0x50460CC), O.cam(0x50463FC))
 FIELDS = (0x1C - 0x7C, 0x110 - 0x7C)
 EVERY = 0.02
 SHIPPED = ((AIRBORNE, 0.8), (WATER[0], 0.55), (WATER[1], 0.55), (WATER[2], 0.55))

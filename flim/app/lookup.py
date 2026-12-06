@@ -2,18 +2,19 @@ import re
 import struct
 import time
 import viewdir
-VT = {"cGcPlayer": 0x4B1A9A8, "cGcPlayerWeapon": 0x4B1AA58, "cGcPlayerCharacterComponent": 0x4B9A4D8,
-      "cTkCharacterRigidBody": 0x35DEEC0, "cTkHavokCharacterController": 0x35DE020}
-CTRL_RB, RB_CRB = 0xC0, 0x320
-PLAYER_CTRL, CTRL_BODY = 0x160, 0x200
-BODY_HAVOK, HAVOK_VEL = 0x90, 0x60
-PLAYER_WEAPON = 0x3E0
-PLAYER_COMP = 0x5610
-RES_MGR = 0x6EFE870
+import offsets as O
+VT = {c: O.rva(f"lookup.VT.{c}") for c in ("cGcPlayer", "cGcPlayerWeapon", "cGcPlayerCharacterComponent",
+                                          "cTkCharacterRigidBody", "cTkHavokCharacterController")}
+CTRL_RB, RB_CRB = O.layout("lookup.CTRL_RB", 0xC0), O.layout("lookup.RB_CRB", 0x320)
+PLAYER_CTRL, CTRL_BODY = O.layout("lookup.PLAYER_CTRL", 0x160), O.layout("lookup.CTRL_BODY", 0x200)
+BODY_HAVOK, HAVOK_VEL = O.layout("lookup.BODY_HAVOK", 0x90), O.layout("lookup.HAVOK_VEL", 0x60)
+PLAYER_WEAPON = O.layout("lookup.PLAYER_WEAPON", 0x3E0)
+PLAYER_COMP = O.layout("lookup.PLAYER_COMP", 0x5610)
+RES_MGR = O.rva("lookup.RES_MGR")
 RES_COUNT, RES_LIST = 0x5C, 0x60
 RES_TYPE, RES_NAME = 0x8, 0xC
 ANIM_TYPE, ANIM_CLIP = 3, 0x1D0
-GFX_SETTINGS = 0x6EF2A90
+GFX_SETTINGS = O.rva("lookup.GFX_SETTINGS")
 MINING_SLOT = 0x1120
 BSTRIDE, BID, PSTRIDE = 0x130, 0x80, 0x1B0
 PROJ_AFTER = 0x4000

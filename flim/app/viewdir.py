@@ -1,12 +1,14 @@
 import ctypes
 import math
 import struct
-DATA_PTR = 0x6F6C288
-MGR_OFF = 0x92CD50
-MGR_VTABLE = 0x4B19AD0
-CAM_MAT = 0x130
-PLAYER_OFF = 0x72CDE0
-PLAYER_VTABLE = 0x4B1A9A8
+import offsets as O
+DATA_PTR = O.DATA_PTR
+MGR_OFF = O.rva("viewdir.MGR_OFF")
+MGR_VTABLE = O.rva("viewdir.MGR_VTABLE")
+CAM_MAT = O.layout("viewdir.CAM_MAT", 0x130)
+PLAYER_OFF = O.rva("viewdir.PLAYER_OFF")
+PLAYER_VTABLE = O.rva("lookup.VT.cGcPlayer")
+PLAYER_UP = O.layout("viewdir.PLAYER_UP", 0x320)
 def _parse(raw):
     f = struct.unpack("<16f", raw)
     r, u, b, p = f[0:3], f[4:7], f[8:11], f[12:15]
@@ -44,7 +46,7 @@ def player_up(pm, base):
         pl = data + PLAYER_OFF
         if struct.unpack("<Q", pm.read_bytes(pl, 8))[0] != base + PLAYER_VTABLE:
             return None
-        u = struct.unpack("<3f", pm.read_bytes(pl + 0x320, 12))
+        u = struct.unpack("<3f", pm.read_bytes(pl + PLAYER_UP, 12))
         n = math.sqrt(sum(x * x for x in u))
         return tuple(x / n for x in u) if 0.9 < n < 1.1 else None
     except Exception:

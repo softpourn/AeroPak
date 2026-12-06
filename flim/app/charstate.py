@@ -2,7 +2,8 @@ import struct
 from classes import vtables_for
 from objects import find
 from rtti import pm
-CLASS, OFFSET = "cGcPlayerCharacterComponent", 0x214
+import offsets as O
+CLASS, OFFSET = "cGcPlayerCharacterComponent", O.layout("charstate.OFFSET", 0x214)
 GROUND = {0, 2, 7}
 AIR = 8
 SPACE = 16
@@ -47,7 +48,7 @@ def read(addr):
         return struct.unpack("<i", pm.read_bytes(addr, 4))[0]
     except Exception:
         return None
-DATA_PTR, SPAWN_STATE = 0x6F6C288, 0xE70 + 0xD5070 + 0xD0
+DATA_PTR, SPAWN_STATE = O.DATA_PTR, O.rva("charstate.SPAWN_STATE")
 VEHICLE_MODES = {1: "ship", 6: "ship", 7: "exocraft"}
 ON_FOOT_MODES = {0, 8, 9}
 _mode_trusted = [None]
