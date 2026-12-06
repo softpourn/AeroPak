@@ -4331,17 +4331,18 @@ SUIT_ENTRY_ID = b"FLIMSUIT"
 PANEL_FLAG = os.path.join(ROOT, "panel_open.flag")
 QA_VEHICLE_SUBMENU = 7
 SUIT_ENTRY_NAME = b"SUIT CONTROL"
+SUIT_ENTRY_ICON = 102253  # the game's vehicles (Exocraft) icon
 def _suit_entry(inst, actions, action):
-    """AeroPak: a Suit Control entry in the Summon submenu, right after the Exocraft (vehicles) entry."""
-    if not action or ctypes.c_int32.from_address(action + 4).value != QA_VEHICLE_SUBMENU:
+    """AeroPak: a Suit Control entry on the quick menu's first page, right after Photo Mode (it's there on
+    planets, in space and on foot alike; the Summon > vehicles page isn't offered while you space-walk)."""
+    if not action or ctypes.c_int32.from_address(action + 4).value != QA_PHOTO_MODE:
         return
-    for d_ in range(3):
-        if actions == inst + QA_TABLE + 8 + 16 * d_:
-            break
-    else:
+    if actions != inst + QA_TABLE + 8:
         return
+    d_ = 0
     cap, n_, ptr = _qmenu_entries(inst, d_)
     if not ptr or n_ == 0 or n_ + 1 > cap:
+        log.info(f"quick menu: no room for Suit Control ({n_} of {cap})")
         return
     for k in range(n_):
         if ctypes.string_at(ptr + k * MENU_ACTION_SIZE + 0x88, len(SUIT_ENTRY_ID)) == SUIT_ENTRY_ID:
@@ -4353,6 +4354,7 @@ def _suit_entry(inst, actions, action):
     ctypes.memmove(dst + 0x88, SUIT_ENTRY_ID, len(SUIT_ENTRY_ID))
     ctypes.memset(dst + 0x98, 0, 0x40)
     ctypes.memmove(dst + 0x98, SUIT_ENTRY_NAME, len(SUIT_ENTRY_NAME))
+    ctypes.c_int32.from_address(dst).value = SUIT_ENTRY_ICON
     ctypes.c_uint8.from_address(dst + 0x4C).value = 0
     ctypes.c_uint32.from_address(inst + QA_TABLE + 12 + 16 * d_).value = n_ + 1
 def qa_trigger_before(st, this, action, as_menu):
