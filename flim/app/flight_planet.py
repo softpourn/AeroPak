@@ -82,6 +82,11 @@ ACCEL_TIME = 0.45
 BRAKE_TIME = 0.30
 CAM_SMOOTH = 0.04
 CAMERA_PITCH_STEERS = True
+ENTRY_BRAKE_TIME = 4.0   # AeroPak: seconds after entering an atmosphere that the entry brake works
+ENTRY_MAX_K = 1.5        # it bleeds speed down to this times the planet's top speed
+ENTRY_BRAKE_TAU = 0.6
+ENTRY_DESCENT = 60.0     # and holds the dive to this many m/s downwards
+ENTRY_LEVEL_TAU = 0.35
 TURN_GRIP = 9.0       # AeroPak: how quickly your motion follows a turn (was 4: it slid wide)
 LEVEL_DEADZONE = math.radians(12)
 LOOK_PITCH_FULL = math.radians(28)
@@ -1723,6 +1728,7 @@ def main():
         return (kb_ and now_ - pulse_since[0] >= PULSE_HOLD) or SONIC_KEY in PAD.keys
     sonic_carry = False
     sb_on, sb_armed = False, True
+    entry_brake_until = 0.0
     sonic_fx = 0.0
     ip_boomed = 0
     brake_t, brake_tap = -9.0, -9.0
@@ -2693,6 +2699,8 @@ def main():
                                     pass
                             up = last_up = gu_
                         relight = True
+                        entry_brake_until = now + ENTRY_BRAKE_TIME
+                        sb_armed = False  # AeroPak: no boom just for arriving fast; slow to half to arm it
                         print("entered the atmosphere: planet flight", flush=True)
                 elif not space and spc_ and held_:
                     space, sp_axes, space_since = True, cam_axes(), now
@@ -3218,6 +3226,16 @@ def main():
             v, want = fly_step(v, dt, fwd, right, cam_up, up, fw, st, cl, boost, 1.0 - (1.0 - SONIC_DRAG) * sonic,
                                (SPACE_DRAG_THRUST, SPACE_DRAG_COAST) if space else None,
                                None if space or not THROTTLE_MODE else HOVER_MOVE_SPEED)
+            if not space and now < entry_brake_until and up is not None:
+                # AeroPak: arriving from space you can be doing 1 km/s+ a kilometre up: the atmosphere bleeds
+                # the speed off and holds the dive back for a few seconds so you don't slam into the ground
+                vn_e = float(np.linalg.norm(v))
+                vmax_e = MAX_SPEED * MPS_LEVEL * ENTRY_MAX_K
+                if vn_e > vmax_e:
+                    v = v * max(vmax_e / vn_e, math.exp(-dt / ENTRY_BRAKE_TAU))
+                vd_e = -float(np.dot(v, up))
+                if vd_e > ENTRY_DESCENT:
+                    v = v + up * ((vd_e - ENTRY_DESCENT) * (1.0 - math.exp(-dt / ENTRY_LEVEL_TAU)))
             if water and not space and not water_speed.lifted:
                 vn_w = float(np.linalg.norm(v))
                 if vn_w > WATER_MAX_SPEED:

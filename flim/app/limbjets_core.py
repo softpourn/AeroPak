@@ -3883,6 +3883,124 @@ def _rigid_arms(st, dt):
         up_d = _norm(_add(down, _scale(o_, 0.10)))[0]
         fore_d = _norm(_add(down, _scale(o_, 0.03)))[0]
         _solve_arm(st, hs[sd], (up_d, fore_d, down, _scale(o_, -1.0)), e)
+    _rigid_legs(st, C, hl, hr, down, e)
+    _cape_dump(st)
+    _tight_cape(st, down, e)
+CAPE_CHAINS = tuple(tuple(f"cape_{c}0_{i}_jnt" for i in range(6)) for c in ("L", "C", "R"))
+CAPE_TIGHT = 0.8   # at top speed the cape lies this far toward flat along your back (1 = no flutter at all)
+def _tight_cape(st, down, e):
+    """AeroPak: at speed the cape lies close along the back (toward the feet), a little flutter left."""
+    ch = getattr(st, "cape_h", None)
+    if ch == ():
+        return
+    if not ch or not all(_node_matrix(h_) for c_ in ch for h_ in c_):
+        names = [n for c_ in CAPE_CHAINS for n in c_]
+        f_, _ = find_by_walk(_node_parent(player_root(getattr(st, "component", None))) or
+                             player_root(getattr(st, "component", None)), names)
+        ch = tuple(tuple(f_.get(n) for n in c_) for c_ in CAPE_CHAINS)
+        if not all(all(c_) for c_ in ch):
+            st.cape_h = ()  # no cape on this character
+            log.info("rigid pose: no cape joints found (no cape?)")
+            return
+        st.cape_h = ch
+    w = e * CAPE_TIGHT
+    for c_ in ch:
+        par = _node_parent(c_[0])
+        PW = _abs_full(par) if par else None
+        for i in range(5):
+            if PW is None:
+                break
+            PW = _point_joint(st, c_[i], PW, c_[i + 1], down, w * (0.6 + 0.08 * i))
+LEG_CHAIN = {s: tuple(f"player01_{s}_leg_{j}SHJnt" for j in ("Hip", "Knee", "Ankle", "Ball")) for s in "lr"}
+RIGID_TOE = 0.85   # how far the toes point along the legs at full rigidity
+def _node_parent(h):
+    import nmspy.data.types as nms_
+    from nmspy.data.basic_types import TkHandle as TkH_
+    o_ = TkH_()
+    nms_.Engine.GetNodeParent(ctypes.byref(o_), _tk(h))
+    return o_.lookupInt or None
+def _point_joint(st, j, PW, child, tdir, w):
+    """Swing joint j (parent world rotation PW) so its child sits along tdir, by w; returns j's new world
+    rotation (or None). Keeps the game's own twist."""
+    base = st.__dict__.setdefault("leg_base", {})
+    last = st.__dict__.setdefault("leg_last", {})
+    m = _node_matrix(j)
+    mc = _node_matrix(child)
+    if not m or not mc:
+        return None
+    cur = list(F16.from_address(m))
+    if last.get(j) == cur and j in base:
+        cur = list(base[j])
+    else:
+        base[j] = list(cur)
+    W = _m3mul(_m3(cur), PW)
+    d, nd = _norm(_vrow(list(F16.from_address(mc))[12:15], W))
+    if nd < 1e-5:
+        return W
+    t = _slerp_dir(d, tdir, w)
+    ax, na = _norm(_cross(d, t))
+    if na < 1e-5:
+        return W
+    W2 = _q_apply(W, _q_frame(d, ax, t, ax))
+    out = _local_from(cur, W2, PW)
+    if out is None:
+        return None
+    _set_local(j, ctypes.addressof(out))
+    last[j] = list(out)
+    return W2
+def _rigid_legs(st, C, hl, hr, down, e):
+    """AeroPak: at speed the legs straighten along the body, feet together, toes pointed."""
+    lh = getattr(st, "leg_h", None)
+    if not lh or not all(_node_matrix(h_) for sd in "lr" for h_ in lh[sd]):
+        names = [n for sd in "lr" for n in LEG_CHAIN[sd]]
+        f_, _ = find_by_walk(player_root(getattr(st, "component", None)), names)
+        lh = {sd: [f_.get(n) for n in LEG_CHAIN[sd]] for sd in "lr"}
+        if not all(all(lh[sd]) for sd in "lr"):
+            if "legs_missing" not in st.errors:
+                st.errors.add("legs_missing")
+                log.info(f"rigid pose: leg joints not found ({sum(1 for sd in 'lr' for h_ in lh[sd] if h_)} of 8)")
+            st.leg_h = None
+            return
+        st.leg_h = lh
+    mid = _scale(_add(hl, hr), 0.5)
+    for sd, hp in (("l", hl), ("r", hr)):
+        hip, knee, ank, ball = lh[sd]
+        par = _node_parent(hip)
+        PW = _abs_full(par) if par else None
+        if PW is None:
+            continue
+        leg_len = 0.0
+        P = [_abs_pos(x) for x in (hip, knee, ank)]
+        for i in (0, 1):
+            dv = _add(P[i + 1], _scale(P[i], -1.0))
+            leg_len += math.sqrt(_dot(dv, dv))
+        foot = _add(_add(mid, _scale(down, leg_len)), _scale(_add(hp, _scale(mid, -1.0)), 0.12))
+        tdir = _norm(_add(foot, _scale(hp, -1.0)))[0]
+        Wh = _point_joint(st, hip, PW, knee, tdir, e)
+        if Wh is None:
+            continue
+        Wk = _point_joint(st, knee, Wh, ank, tdir, e)
+        if Wk is None:
+            continue
+        _point_joint(st, ank, Wk, ball, tdir, e * RIGID_TOE)
+def _cape_dump(st):
+    """AeroPak: log the character's cape / cloth joints once (to keep the cape tight at speed)."""
+    if getattr(st, "cape_dumped2", False):
+        return
+    st.cape_dumped2 = True
+    import nmspy.data.types as nms_
+    root = player_root(getattr(st, "component", None))
+    top = _node_parent(root) or root
+    hits, stack, seen = [], [top], 0
+    while stack and seen < 3000:
+        n = stack.pop()
+        seen += 1
+        nm = nms_.Engine.GetNodeName(_tk(n))
+        s_ = (nm.decode(errors="replace") if isinstance(nm, bytes) else str(nm or ""))
+        if any(k in s_.upper() for k in ("CAPE", "CLOTH", "CLOAK", "SCARF", "COAT")):
+            hits.append(f"0x{n:X} {s_}")
+        stack.extend(children(n))
+    log.info(f"cape joints ({seen} nodes): " + (", ".join(hits[:60]) or "none"))
 def _quarter_arms(st, dt):
     thr = _throttle()
     tgt = 0.0
