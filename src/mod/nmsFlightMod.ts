@@ -1430,7 +1430,7 @@ class AeroSkimRuntimeState:
     native_audio_cues: bool = ${config.nativeAudioCues ? 'True' : 'False'}
     hover_charge_enabled: bool = ${config.hoverChargeEnabled ? 'True' : 'False'}
     fuel_mode: str = "${config.fuelMode}"
-    allow_experimental_facing_write: bool = False
+    allow_experimental_facing_write: bool = True  # 0x3480 == NMS.py cGcPlayer.mFacingDir
     in_hangar_corridor: bool = False
     sonic_override_active: bool = False
     vel_x: float = 0.0
@@ -2095,7 +2095,7 @@ class AeroSkimFlightMod(Mod):
                 pg, cg = self._resolve_globals()
                 self._engage_flight(time.perf_counter(), cg, pg, self._resolve_player_ptr())
 
-        @gui_button("Toggle Experimental Facing Write (Safe OFF by default)")
+        @gui_button("Toggle Ship-Style Facing Write")
         def gui_toggle_experimental_facing(self):
             self.state.allow_experimental_facing_write = not self.state.allow_experimental_facing_write
             print(f"[AeroSkim] Experimental facing write -> {self.state.allow_experimental_facing_write}")
@@ -2401,7 +2401,7 @@ class AeroSkimFlightMod(Mod):
         if vel_ptr:
             self._mem.write_vec3(vel_ptr, self.state.vel_x, self.state.vel_y, self.state.vel_z)
 
-        # Experimental facing write (disabled by default; verifies unit-vector invariant before writing)
+        # Ship-style facing write (on by default; verifies unit-vector invariant before writing)
         if self.state.allow_experimental_facing_write and speed > 3.0 and self._mem.is_writable(player_ptr + 0x3480, 12):
             if not self._facing_verified:
                 probe = self._mem.vec3(player_ptr + 0x3480)
@@ -2521,88 +2521,6 @@ export function generateAmumssLua(
     : config.rocketBootsImpulse * 0.65;
   const rocketBootsMinHeight = config.stationFreighterSafeEntry ? 1.2 : 2.0;
 
-  const luaEmoteBlocks: string[] = [];
-  if (config.enableQuickMenuPresetSwitch) {
-    presets.forEach((preset, idx) => {
-      luaEmoteBlocks.push(`                                <Property name="Emotes" value="GcPlayerEmote">
-                                  <Property name="Title" value="AeroSkim: ${escapeXml(preset.name.trim() || `Preset ${idx + 1}`)}" />
-                                  <Property name="ChatText" value="" />
-                                  <Property name="ChatUsesPrefix" value="false" />
-                                  <Property name="EmoteID" value="AEROSKIM_PRESET_${idx + 1}" />
-                                  <Property name="AnimationName" value="AEROSKIM_ANIM_P${idx + 1}" />
-                                  <Property name="Icon" value="TkTextureResource">
-                                    <Property name="Filename" value="TEXTURES/UI/FRONTEND/ICONS/QUICKMENU/JETPACK.DDS" />
-                                  </Property>
-                                  <Property name="LinkedSpecialID" value="" />
-                                  <Property name="AvailableUnderwater" value="true" />
-                                  <Property name="RidingAnimationName" value="" />
-                                  <Property name="IsPetCommand" value="false" />
-                                  <Property name="MoveToCancel" value="false" />
-                                </Property>`);
-    });
-  }
-  if (config.enableInGamePoseSwitch) {
-    luaEmoteBlocks.push(`                                <Property name="Emotes" value="GcPlayerEmote">
-                                  <Property name="Title" value="AeroSkim: Switch Flight Pose" />
-                                  <Property name="ChatText" value="" />
-                                  <Property name="ChatUsesPrefix" value="false" />
-                                  <Property name="EmoteID" value="AEROSKIM_POSE_SWITCH" />
-                                  <Property name="AnimationName" value="POSE_TOGGLE_EMOTE" />
-                                  <Property name="Icon" value="TkTextureResource">
-                                    <Property name="Filename" value="TEXTURES/UI/FRONTEND/ICONS/QUICKMENU/GESTURES.DDS" />
-                                  </Property>
-                                  <Property name="LinkedSpecialID" value="" />
-                                  <Property name="AvailableUnderwater" value="true" />
-                                  <Property name="RidingAnimationName" value="" />
-                                  <Property name="IsPetCommand" value="false" />
-                                  <Property name="MoveToCancel" value="false" />
-                                </Property>`);
-  }
-
-  const emoteTableSection =
-    luaEmoteBlocks.length > 0
-      ? `,
-                {
-                    ["MBIN_FILE_SOURCE"] = "METADATA/UI/EMOTEMENU.MBIN",
-                    ["MXML_CHANGE_TABLE"] =
-                    {
-                        {
-                            ["PRECEDING_KEY_WORDS"] = {"Emotes"},
-                            ["ADD"] = [[
-${luaEmoteBlocks.join('\n')}
-                            ]]
-                        }
-                    }
-                }`
-      : '';
-
-  const poseTriggerAdd = config.enableInGamePoseSwitch
-    ? `,
-                        {
-                            ["PRECEDING_KEY_WORDS"] = {"Components"},
-                            ["ADD"] = [[
-                                <Property name="Components" value="GcTriggerActionComponentData">
-                                  <Property name="States">
-                                    <Property name="States" value="GcActionTriggerState">
-                                      <Property name="StateID" value="AEROSKIM_POSE_TOGGLE" />
-                                      <Property name="Triggers">
-                                        <Property name="Triggers" value="GcActionTrigger">
-                                          <Property name="Event" value="GcAnimFrameEvent">
-                                            <Property name="Anim" value="POSE_TOGGLE_EMOTE" />
-                                          </Property>
-                                          <Property name="Action">
-                                            <Property name="Action" value="GcPlayAnimAction">
-                                              <Property name="Anim" value="AEROSKIM_CRUISE" />
-                                            </Property>
-                                          </Property>
-                                        </Property>
-                                      </Property>
-                                    </Property>
-                                  </Property>
-                                </Property>
-                            ]]
-                        }`
-    : '';
 
   const folderName = config.modName.replace(/[^a-zA-Z0-9_-]/g, '') || 'AeroSkimJetpack';
   const fovAdjustLua = Math.max(0, targetFov - 78);
@@ -2767,53 +2685,10 @@ NMS_MOD_DEFINITION_CONTAINER =
                             }
                         }
                     }
-                },
-                {
-                    ["MBIN_FILE_SOURCE"] = "MODELS/COMMON/PLAYER/PLAYERCHARACTER/PLAYERCHARACTER/ENTITIES/PLAYERCHARACTER.ENTITY.MBIN",
-                    ["MXML_CHANGE_TABLE"] =
-                    {
-                        {
-                            -- Additive flight animations: preserves vanilla JETPACK clip while normalJetpackUntilToggle is active
-                            ["PRECEDING_KEY_WORDS"] = {"Anims"},
-                            ["ADD"] = [[
-                                <Property name="Anims" value="TkAnimationData">
-                                  <Property name="Anim" value="AEROSKIM_HOVER" />
-                                  <Property name="Filename" value="]] .. HOVER_ANIM_CLIP .. [[" />
-                                  <Property name="AnimType" value="Loop" />
-                                  <Property name="FrameStart" value="0" />
-                                  <Property name="FrameEnd" value="0" />
-                                  <Property name="StartNode" value="" />
-                                  <Property name="ActionFrame" value="-1" />
-                                  <Property name="Speed" value="1.0" />
-                                  <Property name="OffsetMin" value="0" />
-                                  <Property name="OffsetMax" value="0" />
-                                  <Property name="Delay" value="0" />
-                                  <Property name="Priority" value="9" />
-                                  <Property name="Additive" value="false" />
-                                  <Property name="Mirrored" value="false" />
-                                  <Property name="Active" value="true" />
-                                </Property>
-                                <Property name="Anims" value="TkAnimationData">
-                                  <Property name="Anim" value="AEROSKIM_CRUISE" />
-                                  <Property name="Filename" value="]] .. CRUISE_ANIM_CLIP .. [[" />
-                                  <Property name="AnimType" value="Loop" />
-                                  <Property name="FrameStart" value="0" />
-                                  <Property name="FrameEnd" value="0" />
-                                  <Property name="StartNode" value="" />
-                                  <Property name="ActionFrame" value="-1" />
-                                  <Property name="Speed" value="1.15" />
-                                  <Property name="OffsetMin" value="0" />
-                                  <Property name="OffsetMax" value="0" />
-                                  <Property name="Delay" value="0" />
-                                  <Property name="Priority" value="10" />
-                                  <Property name="Additive" value="false" />
-                                  <Property name="Mirrored" value="false" />
-                                  <Property name="Active" value="true" />
-                                </Property>
-                            ]]
-                        }${poseTriggerAdd}
-                    }
-                }${emoteTableSection}
+                }
+                -- PLAYERCHARACTER.ENTITY and EMOTEMENU are intentionally NOT patched: the added
+                -- animations/emotes were never used by the runtime, and the EMOTEMENU ADD broke the
+                -- in-game Quick Menu. Presets/pose are switched via F5/F6 or the NMS.py GUI instead.
             }
         }
     }
@@ -3682,7 +3557,15 @@ if errorlevel 1 (
 )
 
 :launch
-%PYEXE% -u "%LAUNCHER%" %*
+rem Use the standard NMS.py entry point. The custom run_aeroskim_nmspy.py launcher injected
+rem with an empty EXE_NAME (pymem "Invalid argument") and is kept only as a fallback:
+rem set AEROSKIM_LEGACY_LAUNCHER=1 to use it.
+if defined AEROSKIM_LEGACY_LAUNCHER (
+  %PYEXE% -u "%LAUNCHER%" %*
+  goto :done
+)
+echo [INFO] First run: when asked for the mod directory, choose %APPDATA%\\pymhf\\Mods
+%PYEXE% -m pymhf run nmspy
 goto :done
 
 :no_python

@@ -52,6 +52,8 @@ test('generateStartFlightBat clears Python env vars and launches run_aeroskim_nm
   assert.match(bat, /run_aeroskim_nmspy\.py/);
   assert.match(bat, /\.venv-nmspy\\Scripts\\python\.exe/);
   assert.match(bat, /pip install --upgrade pymhf nmspy/);
+  // standard NMS.py entry point (custom launcher left EXE_NAME empty in-game)
+  assert.match(bat, /-m pymhf run nmspy/);
   // %errorlevel% inside a ( ) block is expanded before the block runs, so the import
   // check always "passed" and pip install was skipped. Only bare uses outside blocks are safe.
   const lines = bat.split(/\r?\n/);
