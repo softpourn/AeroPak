@@ -1547,6 +1547,10 @@ class AeroSkimFlightMod(Mod):
         self._sonic_pulse_until = 0.0
         self._logged_first_frame = False
         self._comp_rejected = set()
+        self._hb_frames = 0
+        self._hb_space = 0
+        self._hb_prev_space = False
+        self._hb_last = 0.0
         self._load_external_settings()
         print(f"[AeroSkim] Mod loaded (facing write={'ON' if self.state.allow_experimental_facing_write else 'OFF'})")
 
@@ -2269,6 +2273,24 @@ class AeroSkimFlightMod(Mod):
         app = getattr(gameData, "GcApplication", None) if gameData is not None else None
         is_paused = bool(getattr(app, "mbPaused", False)) if app is not None else False
         has_focus = bool(getattr(app, "mbHasFocus", True)) if app is not None else True
+
+        # Heartbeat: shows whether the loop runs in-world and which gate (if any) stops each frame.
+        self._hb_frames += 1
+        space_now = self._input.key_down(self._input.VK_SPACE)
+        if space_now and not self._hb_prev_space:
+            self._hb_space += 1
+        self._hb_prev_space = space_now
+        if now - self._hb_last >= 5.0:
+            print(
+                f"[AeroSkim] heartbeat frames={self._hb_frames} paused={is_paused} focus={has_focus} "
+                f"cockpit={self._in_cockpit} flight={'ON' if self.state.ship_flight_mode else 'OFF'} "
+                f"char_state={self._read_char_state(player_ptr)} space_presses={self._hb_space} "
+                f"vel_ptr={hex(self._vel_ptr)} comp={hex(self._comp_ptr)}"
+            )
+            self._hb_last = now
+            self._hb_frames = 0
+            self._hb_space = 0
+
         if is_paused or not has_focus or self._in_cockpit:
             if self.state.ship_flight_mode:
                 self._disengage_flight(reset_vel=False)
