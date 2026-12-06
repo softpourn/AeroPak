@@ -31,6 +31,11 @@ STRENGTH_MAX = 2.0
 CAP_DIST = 3.2
 CAP_FOV = 60.0
 START_OK_DIST = (0.25, 12.6)
+SPEED_DIST_MAX = 1.45     # AeroPak minimal style: camera distance at top speed (1 = the game's own)
+SPEED_FRAC_CAP = 1.6      # boosting past top speed pulls back a little further, up to here
+SPEED_BLUR_MAX = 0.3      # a light motion blur at top speed (the old effects went to 0.85)
+SPEED_EASE_IN, SPEED_EASE_OUT = 1.2, 1.6
+blur_on = True
 START_OK_FOV = (-31.0, CAP_FOV + 5.0)
 class SpeedFX:
     def __init__(self):
@@ -166,6 +171,24 @@ class SpeedFX:
         if q != self.written:
             self.written = q
             self._write(*q)
+    def update_speed(self, dt, frac):
+        """AeroPak, the minimal style: the camera eases back as your speed rises (frac = speed / top speed, up
+        to SPEED_FRAC_CAP with boost) and a light motion blur; no view widening, no kicks."""
+        if not self.ok:
+            return
+        dt = max(0.0, min(0.25, dt))
+        f = max(0.0, min(SPEED_FRAC_CAP, frac if math.isfinite(frac) else 0.0)) if self.effects_on else 0.0
+        e = f ** 1.3
+        tgt = [min(CAP_DIST, 1.0 + (SPEED_DIST_MAX - 1.0) * e), 0.0,
+               SPEED_BLUR_MAX * min(1.0, f) if blur_on else 0.0]
+        for i in range(3):
+            self._damp(self.cur, self.vel, i, tgt[i], SPEED_EASE_IN if tgt[i] > self.cur[i] else SPEED_EASE_OUT, dt)
+        dist = min(CAP_DIST, max(0.25, self.cur[0]))
+        q = (round(dist, 3), 0.0, round(max(0.0, self.cur[2]), 3), 0.0)
+        self.fov_out = 0.0
+        if q != self.written:
+            self.written = q
+            self._write(*q)
     def set_effects(self, on):
         self.effects_on = bool(on)
         if not self.effects_on:
@@ -222,11 +245,13 @@ def _scan(handle, pat):
         addr = base + size
 _fx = SpeedFX()
 start, update, restore = _fx.start, _fx.update, _fx.restore
+update_speed = _fx.update_speed
 punch = _fx.punch
 def set_effects(on):
     _fx.set_effects(on)
 def set_blur(on):
-    global DIVE, BURNER, SONIC, WARP
+    global DIVE, BURNER, SONIC, WARP, blur_on
+    blur_on = bool(on)
     fx = {n: (t if on else t[:2] + (0.0,)) for n, t in _SHIPPED_FX.items()}
     DIVE, BURNER, SONIC, WARP = fx["DIVE"], fx["BURNER"], fx["SONIC"], fx["WARP"]
 def set_strength(k):

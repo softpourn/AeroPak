@@ -156,6 +156,11 @@ def read_config(path=None):
         except Exception:
             pass
     try:
+        if str(S.effects.get("style", "minimal")).lower() == "minimal":
+            cfg["warp_effects"] = False  # AeroPak: the minimal style draws nothing over the game
+    except Exception:
+        pass
+    try:
         top = float(S.cruise["top_speed_kms"]) * 1000.0
         if math.isfinite(top) and top >= 1000.0:
             cfg["cruise_top"] = top

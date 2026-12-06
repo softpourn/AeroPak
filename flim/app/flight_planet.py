@@ -1042,7 +1042,8 @@ def apply_fx_settings(S):
             speedfx.set_blur(bool(cm_["motion_blur"]))
         if hasattr(speedfx, "set_strength"):
             speedfx.set_strength(float(cm_.get("effects_strength", 1.0)))
-        speedfx._fx.punch_on = bool(cm_["speed_effects"]) and bool(cm_.get("camera_kicks", True))
+        speedfx._fx.punch_on = (bool(cm_["speed_effects"]) and bool(cm_.get("camera_kicks", True))
+                                and str(S.effects.get("style", "minimal")).lower() != "minimal")
     except Exception as e_:
         print(f"speed effects settings: {e_!r}", flush=True)
 def share_keymap():
@@ -3632,7 +3633,12 @@ def main():
                                             "land and double-tap Space again") + ")", flush=True)
                 continue
             warp_amt_ = cruise_fx * min(1.0, (float(np.linalg.norm(v)) / CRUISE_MAX) ** 0.35) if cruise_fx > 0 else 0.0
-            speedfx.update(dt, 1.0 if dive else 0.0, 1.0 if burning else 0.0, sonic_fx, max(cruise_fx * 0.5, warp_amt_))
+            if str(SET.effects.get("style", "minimal")).lower() == "minimal":
+                # AeroPak: the minimal style: only the camera easing back with speed, and a light blur
+                top_ = max(1.0, MAX_SPEED * MPS_LEVEL)
+                speedfx.update_speed(dt, 1.6 if cruise else float(np.linalg.norm(v)) / top_)
+            else:
+                speedfx.update(dt, 1.0 if dive else 0.0, 1.0 if burning else 0.0, sonic_fx, max(cruise_fx * 0.5, warp_amt_))
             vp_ = (0.5, 0.5)
             if warp_amt_ > 0.0:
                 try:

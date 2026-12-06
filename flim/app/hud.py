@@ -107,7 +107,7 @@ def read_config(path=None):
     try:
         cfg["style"] = "off" if S.hud["hud"] in (False, "off", "no") else "gauge"
         cfg["space_map"] = bool(S.hud["space_map"])
-        cfg["shock_waves"] = bool(S.hud["shock_waves"])
+        cfg["shock_waves"] = bool(S.hud["shock_waves"]) and str(S.effects.get("style", "minimal")).lower() != "minimal"
     except Exception:
         pass
     try:

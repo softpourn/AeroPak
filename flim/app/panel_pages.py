@@ -219,6 +219,9 @@ ROWS = [
     Row("VISUALS", "camera", "effects", "hazard_effects_in_flight", "Hazard effects in flight",
         "Off: the game's frost, heat, toxic and radiation screen effects stay away while you fly, as in a ship "
         "(they come back when you land). Your protection still drains as usual.", "toggle", None, None),
+    Row("VISUALS", "warp", "effects", "style", "Effects",
+        "Minimal: the camera eases back as you speed up and a light motion blur, nothing drawn over the game. "
+        "Full: the streaks, booms, glow and camera kicks too.", "choice", (("minimal", "minimal"), ("full", "full")), None),
     Row("VISUALS", "warp", "effects", "warp_effects", "Warp effects",
         "The cruise's streaks and tunnel glow.", "toggle", None, None),
     Row("VISUALS", "warp", "effects", "warp_blur", "Warp blur",
