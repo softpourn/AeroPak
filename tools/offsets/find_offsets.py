@@ -1284,8 +1284,13 @@ def main():
     if att:
         pm, base, size, _ = att
         live = Live(pm, base, size)
-        hdr = live.read(base, 0x400)
-        if size != img.size_of_image or not hdr or hdr[:0x200] != bytes(img.mem[:0x200]):
+        hdr = bytearray(live.read(base, 0x400) or b"")
+        disk = bytearray(img.mem[:0x200])
+        ib = struct.unpack_from("<I", disk, 0x3C)[0] + 24 + 24  # OptionalHeader.ImageBase
+        for b in (hdr, disk):  # the loader rewrites ImageBase to the real base when it relocates the exe
+            if len(b) >= ib + 8:
+                b[ib:ib + 8] = bytes(8)
+        if size != img.size_of_image or not hdr or hdr[:0x200] != disk:
             log("[live] running NMS.exe does not match the exe on disk; skipping live phase")
         else:
             mode = "live"

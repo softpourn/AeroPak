@@ -1,6 +1,6 @@
 {
-  "generated": "2026-12-06T14:54:49",
-  "mode": "static",
+  "generated": "2026-12-06T15:11:08",
+  "mode": "live",
   "game": {
     "exe": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\No Man's Sky\\Binaries\\NMS.exe",
     "pe_timestamp": "0x6B0DAD3A",
@@ -10,8 +10,42 @@
     "flim_reference_build": "185034"
   },
   "values": {
+    "charstate.OFFSET": 532,
     "charstate.SPAWN_STATE": 876544,
+    "flight_planet.CAM_OBJ": 9629104,
     "flight_planet.CAM_VTABLE": 78787920,
+    "flight_planet.SPACE_CAM_CENTER": 11548,
+    "flight_planet.ShoulderCam.CAMS": [
+      84205660,
+      84206204,
+      84206476,
+      84206748,
+      84207020,
+      84207292,
+      84207564,
+      84207836,
+      84208108,
+      84208380,
+      84208652,
+      84209196,
+      84209468,
+      84209740,
+      84210012,
+      84211372,
+      84211644,
+      84211916,
+      84212188,
+      84212460,
+      84212732,
+      84213004,
+      84213276,
+      84213548,
+      84213820,
+      84214092,
+      84214364,
+      84214636,
+      84215180
+    ],
     "limbjets_core.NODE_MGR": 116428584,
     "limbjets_core.NODE_WORLD": 46509504,
     "limbjets_core.PM_ADD": 2234592,
@@ -47,35 +81,105 @@
     "limbjets_mod.JetLocatorBuilder": 18203984,
     "limbjets_mod.QuickMenuAddAction": 22498480,
     "limbjets_mod.RefreshJetpackEffect": 18203136,
+    "lookup.BODY_HAVOK": 144,
+    "lookup.CTRL_BODY": 512,
+    "lookup.CTRL_RB": 192,
     "lookup.GFX_SETTINGS": 116380064,
+    "lookup.HAVOK_VEL": 96,
     "lookup.PLAYER_COMP": 22032,
+    "lookup.PLAYER_CTRL": 352,
+    "lookup.PLAYER_WEAPON": 992,
+    "lookup.RB_CRB": 800,
     "lookup.RES_MGR": 116428576,
     "lookup.VT.cGcPlayer": 78789760,
     "lookup.VT.cGcPlayerCharacterComponent": 79313120,
     "lookup.VT.cGcPlayerWeapon": 78790072,
     "lookup.VT.cTkCharacterRigidBody": 56524432,
     "lookup.VT.cTkHavokCharacterController": 56520688,
+    "lookupcam.CENTER_START": 4748,
+    "lookupcam.CLOSE_DIST": 20576,
+    "lookupcam.CLOSE_X": 20580,
     "lookupcam.G": 84202208,
+    "lookupcam.PAN_FAR": 4840,
+    "lookupcam.PAN_NEAR": 4844,
     "speedfx.GFX_BLUR": 204,
     "speedfx.GFX_FOV_BLOCK": 176,
+    "viewdir.CAM_MAT": 304,
     "viewdir.DATA_PTR": 116877656,
     "viewdir.MGR_OFF": 9621056,
     "viewdir.MGR_VTABLE": 78786096,
-    "viewdir.PLAYER_OFF": 7523984
+    "viewdir.PLAYER_OFF": 7523984,
+    "viewdir.PLAYER_UP": 800
   },
   "report": {
+    "charstate.OFFSET": {
+      "value": "0x214",
+      "status": "verified",
+      "how": "component int is a known state",
+      "old_185034": "0x214",
+      "note": "reads 16 now (0/2/7 ground, 8 air, 16 space); re-check while jetpacking"
+    },
     "charstate.SPAWN_STATE": {
       "value": "0xD6000",
       "status": "found",
-      "how": "old-exe [reg+disp32] uses, 7/7 agree",
-      "old_185034": "0xD5FB0"
+      "how": "thruster table + 0xE8 (same cGcGameState neighbourhood as 185034)",
+      "old_185034": "0xD5FB0",
+      "note": "reads 0 now (0/8/9 on foot, 1/6 ship, 7 exocraft); check in a ship"
+    },
+    "flight_planet.CAM_OBJ": {
+      "value": "0x92EDB0",
+      "status": "verified",
+      "how": "embedded cGcCameraBehaviourPlayerThirdPerson in Data",
+      "old_185034": "0x92ECC0",
+      "note": "RETARGET byte at +0x81C is still the 185034 offset; check it in game"
     },
     "flight_planet.CAM_VTABLE": {
       "value": "0x4B23550",
+      "status": "verified",
+      "how": "vtable of cGcCameraBehaviourPlayerThirdPerson",
+      "old_185034": "0x4B1A1F0"
+    },
+    "flight_planet.SPACE_CAM_CENTER": {
+      "value": "0x2D1C",
+      "status": "verified",
+      "how": "G + NMS.py CharacterUnarmedCam.CenterStartTime",
+      "note": "reads 2.200, FLIM expects [2.2]"
+    },
+    "flight_planet.ShoulderCam.CAMS": {
+      "value": [
+        "0x504E05C",
+        "0x504E27C",
+        "0x504E38C",
+        "0x504E49C",
+        "0x504E5AC",
+        "0x504E6BC",
+        "0x504E7CC",
+        "0x504E8DC",
+        "0x504E9EC",
+        "0x504EAFC",
+        "0x504EC0C",
+        "0x504EE2C",
+        "0x504EF3C",
+        "0x504F04C",
+        "0x504F15C",
+        "0x504F6AC",
+        "0x504F7BC",
+        "0x504F8CC",
+        "0x504F9DC",
+        "0x504FAEC",
+        "0x504FBFC",
+        "0x504FD0C",
+        "0x504FE1C",
+        "0x504FF2C",
+        "0x505003C",
+        "0x505014C",
+        "0x505025C",
+        "0x505036C",
+        "0x505058C"
+      ],
       "status": "found",
-      "how": "RTTI cGcCameraBehaviourPlayerThirdPerson (the class of FLIM's vtable in 185034)",
-      "old_185034": "0x4B1A1F0",
-      "cls": "cGcCameraBehaviourPlayerThirdPerson"
+      "how": "G + NMS.py <cam>.OffsetX",
+      "note": "28/29 shipped values match"
     },
     "limbjets_core.NODE_MGR": {
       "value": "0x6F08F28",
@@ -103,16 +207,15 @@
     },
     "limbjets_core.QA_MENU": {
       "value": "0x86FD70",
-      "status": "found",
-      "how": "old-exe [reg+disp32] uses, 5/5 agree",
+      "status": "verified",
+      "how": "embedded cGcQuickActionMenu in Data",
       "old_185034": "0x86FCA0"
     },
     "limbjets_core.QA_VTABLE": {
       "value": "0x4B265D0",
-      "status": "found",
-      "how": "RTTI cGcQuickActionMenu (the class of FLIM's vtable in 185034)",
-      "old_185034": "0x4B1D1C0",
-      "cls": "cGcQuickActionMenu"
+      "status": "verified",
+      "how": "vtable of cGcQuickActionMenu",
+      "old_185034": "0x4B1D1C0"
     },
     "limbjets_core.RVA_CAN_SUMMON_NEXUS": {
       "value": "0x1684880",
@@ -140,9 +243,10 @@
     },
     "limbjets_core.RVA_LANGUAGE": {
       "value": "0x6EFD3F0",
-      "status": "found",
-      "how": "old-exe RIP-relative references, 40/40 agree",
-      "old_185034": "0x6EF2CF0"
+      "status": "verified",
+      "how": "static cTkLanguageManager object in .data",
+      "old_185034": "0x6EF2CF0",
+      "cls": "cTkLanguageManager"
     },
     "limbjets_core.RVA_MENU_ACTION": {
       "value": "0x146E8E0",
@@ -177,14 +281,16 @@
     "limbjets_core.SIM_SOLAR": {
       "value": "0x72B6C0",
       "status": "found",
-      "how": "old-exe [reg+disp32] uses, 59/59 agree",
-      "old_185034": "0x72B610"
+      "how": "PLAYER_OFF - (mPlayer - mpSolarSystem), heap ptr",
+      "old_185034": "0x72B610",
+      "note": "value is the Data offset; cGcSolarSystem has no vtable to check"
     },
     "limbjets_core.THRUSTERS_TBL": {
       "value": "0xD5F18",
-      "status": "found",
-      "how": "old-exe [reg+disp32] uses, 10/10 agree",
-      "old_185034": "0xD5EC8"
+      "status": "verified",
+      "how": "Data qword -> table of 0x70 jetpack entries",
+      "old_185034": "0xD5EC8",
+      "note": "18 entries, e.g. ['STANDARD', 'DARK', 'RAINBOW', 'RED']"
     },
     "limbjets_core.TP_AFTER": {
       "value": "0x15536E0",
@@ -288,22 +394,65 @@
       "how": "function installing the RefreshJetpackEffect lambda std::function vtables (RTTI) + FLIM 185034 fingerprint + old-exe code match (0.92 vs next 0.14, 160 bytes)",
       "old_185034": "0x1156F10"
     },
+    "lookup.BODY_HAVOK": {
+      "value": "0x90",
+      "status": "verified",
+      "how": "body->havok heap ptr, finite vel",
+      "old_185034": "0x90",
+      "note": "vel=(2.692531779757701e-07, 2.5668288827773722e-08, -4.950557581651083e-07)"
+    },
+    "lookup.CTRL_BODY": {
+      "value": "0x200",
+      "status": "verified",
+      "how": "embedded cTkCharacterRigidBody in controller",
+      "old_185034": "0x200"
+    },
+    "lookup.CTRL_RB": {
+      "value": "0xC0",
+      "status": "verified",
+      "how": "ctrl->rb->crb is cTkCharacterRigidBody",
+      "old_185034": "0xC0"
+    },
     "lookup.GFX_SETTINGS": {
       "value": "0x6EFD1A0",
-      "status": "found",
-      "how": "old-exe RIP-relative references, 10/12 agree",
+      "status": "verified",
+      "how": "global -> object with the settings-file FoV block at +0xb0",
       "old_185034": "0x6EF2A90"
+    },
+    "lookup.HAVOK_VEL": {
+      "value": "0x60",
+      "status": "verified",
+      "how": "body->havok heap ptr, finite vel",
+      "old_185034": "0x60"
     },
     "lookup.PLAYER_COMP": {
       "value": "0x5610",
-      "status": "found",
-      "how": "old-exe [reg+disp32] uses, 25/25 agree",
+      "status": "verified",
+      "how": "player qword -> cGcPlayerCharacterComponent",
       "old_185034": "0x5610"
+    },
+    "lookup.PLAYER_CTRL": {
+      "value": "0x160",
+      "status": "verified",
+      "how": "player qword -> cTkHavokCharacterController",
+      "old_185034": "0x160"
+    },
+    "lookup.PLAYER_WEAPON": {
+      "value": "0x3E0",
+      "status": "verified",
+      "how": "embedded cGcPlayerWeapon inside cGcPlayer",
+      "old_185034": "0x3E0"
+    },
+    "lookup.RB_CRB": {
+      "value": "0x320",
+      "status": "verified",
+      "how": "ctrl->rb->crb is cTkCharacterRigidBody",
+      "old_185034": "0x320"
     },
     "lookup.RES_MGR": {
       "value": "0x6F08F20",
-      "status": "found",
-      "how": "old-exe RIP-relative references, 40/40 agree",
+      "status": "verified",
+      "how": "global -> resource manager (count, list of named resources)",
       "old_185034": "0x6EFE870"
     },
     "lookup.VT.cGcPlayer": {
@@ -336,11 +485,41 @@
       "how": "RTTI complete-object vtable",
       "old_185034": "0x35DE020"
     },
+    "lookupcam.CENTER_START": {
+      "value": "0x128C",
+      "status": "verified",
+      "how": "G + NMS.py CharacterAirborneCam.CenterStartTime",
+      "note": "reads 0.400, FLIM expects [0.4]"
+    },
+    "lookupcam.CLOSE_DIST": {
+      "value": "0x5060",
+      "status": "verified",
+      "how": "G + NMS.py ThirdPersonCloseDistance",
+      "note": "reads 0.500, FLIM expects [0.5, 4.0]"
+    },
+    "lookupcam.CLOSE_X": {
+      "value": "0x5064",
+      "status": "verified",
+      "how": "G + NMS.py ThirdPersonCloseDistanceX",
+      "note": "reads 0.500, FLIM expects [0.5, -0.5]"
+    },
     "lookupcam.G": {
       "value": "0x504D2E0",
       "status": "verified",
-      "how": "old-exe RIP-relative references, 8/8 agree",
+      "how": "NMS.py globals pattern (GcCameraGlobals)",
       "old_185034": "0x5043150"
+    },
+    "lookupcam.PAN_FAR": {
+      "value": "0x12E8",
+      "status": "verified",
+      "how": "G + NMS.py CharacterAirborneCam.PanFar",
+      "note": "reads 10.000, FLIM expects [10.0, 0.0]"
+    },
+    "lookupcam.PAN_NEAR": {
+      "value": "0x12EC",
+      "status": "verified",
+      "how": "G + NMS.py CharacterAirborneCam.PanNear",
+      "note": "reads 0.000, FLIM expects [0.0]"
     },
     "speedfx.GFX_BLUR": {
       "value": "0xCC",
@@ -350,34 +529,50 @@
     },
     "speedfx.GFX_FOV_BLOCK": {
       "value": "0xB0",
-      "status": "found",
-      "how": "NMS.py cTkGraphicsSettings.FoVInShip",
+      "status": "verified",
+      "how": "settings-file FoV values found there live",
       "old_185034": "0xAC"
+    },
+    "viewdir.CAM_MAT": {
+      "value": "0x130",
+      "status": "verified",
+      "how": "matrix offset inside cGcCameraManager",
+      "old_185034": "0x130"
     },
     "viewdir.DATA_PTR": {
       "value": "0x6F76958",
-      "status": "found",
-      "how": "old-exe RIP-relative references, 39/39 agree",
-      "old_185034": "0x6F6C288"
+      "status": "verified",
+      "how": "cGcApplication vtable in .data + mpData(0x38) -> heap pointer",
+      "old_185034": "0x6F6C288",
+      "note": "cGcApplication at RVA 0x6F76920"
     },
     "viewdir.MGR_OFF": {
       "value": "0x92CE40",
-      "status": "found",
-      "how": "old-exe [reg+disp32] uses, 56/58 agree",
-      "old_185034": "0x92CD50"
+      "status": "verified",
+      "how": "embedded cGcCameraManager with orthonormal matrix",
+      "old_185034": "0x92CD50",
+      "cls": "cGcCameraManager",
+      "note": "other candidates: 0x92D1D0 cTkCameraBehaviourInterpolate +0x90"
     },
     "viewdir.MGR_VTABLE": {
       "value": "0x4B22E30",
-      "status": "found",
-      "how": "RTTI cGcCameraManager (the class of FLIM's vtable in 185034)",
+      "status": "verified",
+      "how": "vtable of cGcCameraManager",
       "old_185034": "0x4B19AD0",
       "cls": "cGcCameraManager"
     },
     "viewdir.PLAYER_OFF": {
       "value": "0x72CE90",
-      "status": "found",
-      "how": "old-exe [reg+disp32] uses, 56/59 agree",
+      "status": "verified",
+      "how": "embedded cGcPlayer in Data",
       "old_185034": "0x72CDE0"
+    },
+    "viewdir.PLAYER_UP": {
+      "value": "0x320",
+      "status": "verified",
+      "how": "mGraphicsMatrix(0x310) up row",
+      "old_185034": "0x320",
+      "note": "|up|=1.000"
     }
   }
 }

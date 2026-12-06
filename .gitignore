@@ -11,3 +11,10 @@ coverage/
 src/mod/external/aeroskim_flight_log.txt
 src/mod/external/aeroskim_suit.json
 __pycache__/
+
+# FLIM runtime output (logs, state, user settings)
+flim/app/*_log.txt
+flim/app/nmspy_out.txt
+flim/app/nmspy_state/
+flim/settings.ini
+flim/panel.json
