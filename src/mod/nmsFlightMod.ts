@@ -771,6 +771,15 @@ import re
 import struct
 import time
 from dataclasses import dataclass
+import logging
+
+# Inside NMS.exe there is no stdout: print() output is discarded. pyMHF only captures the
+# logging module (NMS.py console + Binaries/logs/pymhf-*.log), so route print() there.
+_aeroskim_log = logging.getLogger("AeroSkim")
+
+
+def print(*args, sep=" ", **_kwargs):  # noqa: A001
+    _aeroskim_log.info(sep.join(str(a) for a in args))
 
 try:
     import nmspy.data.basic_types as basic
@@ -1484,7 +1493,9 @@ class AeroSkimFlightMod(Mod):
         self._hard_brake_until = 0.0
         self._prev_caps = False
         self._sonic_pulse_until = 0.0
+        self._logged_first_frame = False
         self._load_external_settings()
+        print(f"[AeroSkim] Mod loaded (facing write={'ON' if self.state.allow_experimental_facing_write else 'OFF'})")
 
     @staticmethod
     def _find_settings_path() -> str:
@@ -2128,6 +2139,9 @@ class AeroSkimFlightMod(Mod):
         now = time.perf_counter()
         dt = min(0.05, max(0.001, now - self._last_frame_time))
         self._last_frame_time = now
+        if not self._logged_first_frame:
+            self._logged_first_frame = True
+            print("[AeroSkim] Main loop running")
 
         self._load_external_settings()
         player_globals, camera_globals = self._resolve_globals()
