@@ -1452,7 +1452,7 @@ def _build_set(st, this, root, eff, jets, limbs=LIMBS, joints=None):
     return built
 POSE_PIN = True
 POSE_TILT = True
-FWD_MAX, FWD_SPEED = 82.0, 11.0
+FWD_MAX, FWD_SPEED = 88.0, 6.0  # AeroPak: nearly flat in flight (was 82, 11)
 BACK_MAX, BACK_SPEED = 25.0, 8.0
 SIDE_MAX, SIDE_SPEED = 32.0, 9.0
 VERT_MAX, VERT_SPEED = 32.0, 9.0
@@ -1484,7 +1484,7 @@ LAND_FLARE_DIST = 3.0
 LAND_FLARE_TIME = 1.1
 CLIMB_PITCH = -3.0
 DESCEND_PITCH = -9.0
-INPUT_FWD = 45.0
+INPUT_FWD = 70.0  # AeroPak: was 45
 INPUT_VERT = 24.0
 INPUT_SIDE = 28.0
 STRAFE_YAW = 30.0
