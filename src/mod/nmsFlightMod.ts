@@ -3756,10 +3756,29 @@ def find_amumss_dir(explicit: str = ""):
     return ""
 
 
+def configured_pymhf_mod_dir():
+    """mod_dir from pyMHF's own NMS.py config: the folder 'pymhf run nmspy' really loads."""
+    appdata = os.environ.get("APPDATA")
+    if not appdata:
+        return ""
+    cfg = os.path.join(appdata, "pymhf", "nmspy", "pymhf.local.toml")
+    try:
+        with open(cfg, "r", encoding="utf-8") as f:
+            m = re.search(r'^\\s*mod_dir\\s*=\\s*"([^"]+)"', f.read(), re.M)
+    except OSError:
+        return ""
+    if m and os.path.isdir(m.group(1)):
+        return os.path.abspath(m.group(1))
+    return ""
+
+
 def find_pymhf_mods_dir(explicit: str = "", nms_dir: str = ""):
     if explicit:
         mods_sub = os.path.join(explicit, "Mods")
         return os.path.abspath(mods_sub if os.path.isdir(mods_sub) else explicit)
+    configured = configured_pymhf_mod_dir()
+    if configured:
+        return configured
     candidates = []
     appdata = os.environ.get("APPDATA")
     if appdata:
@@ -4239,6 +4258,15 @@ function Find-PyMhfModsDir([string]$Explicit, [string]$NmsDir) {
     $sub = Join-Path $Explicit 'Mods'
     if (Test-Path -LiteralPath $sub) { return $sub }
     return $Explicit
+  }
+  # Prefer the mod_dir pyMHF itself is configured to load (pymhf run nmspy)
+  $localCfg = Join-Path $env:APPDATA 'pymhf\\nmspy\\pymhf.local.toml'
+  if (Test-Path -LiteralPath $localCfg) {
+    $m = Select-String -LiteralPath $localCfg -Pattern '^\\s*mod_dir\\s*=\\s*["'']([^"'']+)["'']' | Select-Object -First 1
+    if ($m) {
+      $configured = $m.Matches[0].Groups[1].Value -replace '/', '\\'
+      if (Test-Path -LiteralPath $configured) { return $configured }
+    }
   }
   $cands = @(
     (Join-Path $env:APPDATA 'pymhf\\Mods'),
