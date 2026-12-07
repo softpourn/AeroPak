@@ -28,11 +28,11 @@ SONIC_EASE_IN = 0.18
 _SHIPPED_FX = dict(DIVE=DIVE, BURNER=BURNER, SONIC=SONIC, WARP=WARP)
 strength = 1.0
 STRENGTH_MAX = 2.0
-CAP_DIST = 3.2
+CAP_DIST = 3.4
 CAP_FOV = 60.0
 START_OK_DIST = (0.25, 12.6)
-SPEED_DIST_MAX = 1.6      # AeroPak minimal style: camera distance at top speed (1 = the game's own; was 1.45)
-COMET_PULL = 0.7          # and this much further as the comet trail comes in (boost and warp)
+SPEED_DIST_MAX = 2.1      # AeroPak minimal style: camera distance at top speed (1 = the game's own; was 1.6)
+COMET_PULL = 0.9          # and this much further as the comet trail comes in (boost and warp)
 SPEED_FRAC_CAP = 1.6      # boosting past top speed pulls back a little further, up to here
 SPEED_BLUR_MAX = 0.3      # a light motion blur at top speed (the old effects went to 0.85)
 SPEED_EASE_IN, SPEED_EASE_OUT = 1.2, 1.6
