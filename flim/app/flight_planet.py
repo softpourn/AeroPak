@@ -96,10 +96,15 @@ TURN_GRIP = 9.0       # AeroPak: how quickly your motion follows a turn (was 4: 
 # then +15%) push hard at a fixed thrust until near top speed and ease into it, and bleed extra speed off
 # gently (OverspeedBrake) instead of FLIM's slow exponential creep. m/s^2: (thrust, boost thrust) per place.
 SHIP_FEEL = True
-SHIP_ACCEL = {"planet": (220.0, 320.0), "space": (300.0, 850.0)}  # m/s^2, measured on the user's ship (no bonus)
+SHIP_ACCEL = {"planet": (200.0, 430.0), "space": (300.0, 850.0)}  # m/s^2, measured on the user's ship (no bonus)
 # m/s^2: letting go of boost in space, the ship sheds the extra speed fast (measured ~1000 m/s^2), not a glide
 SHIP_DROP = {"space": 1100.0}
-SHIP_JERK_TIME = 0.4    # seconds the push takes to build to full (no lurch at the start of a burn)
+# AeroPak: seconds the ship's boost takes to build to its top and to fall back after letting go (measured
+# 2026-12-07: planet 150 -> 1390 m/s in ~2.8 s, back in ~1.5 s; space 300 -> 3700 in ~4.5 s, back in ~3 s).
+# AeroPak's boost covers its own speed range in the same times.
+SHIP_BOOST_TIME = {"planet": (2.8, 1.5), "space": (4.5, 3.0)}
+_SHIP_SHED = [0.0]      # m/s^2 the extra speed sheds at, set when it starts (0 = not shedding)
+SHIP_JERK_TIME = 0.0    # AeroPak: no engine to warm up: the full push from the first frame (the ship eases in ~0.3 s)
 _SHIP_PUSH = [0.0]      # the push right now, m/s^2
 SHIP_ARRIVE = 0.35      # seconds: the soft arrival at the throttle's speed (no lurch as you reach it)
 SHIP_OVERSPEED = 0.9    # 1/s: how fast speed above the throttle's (a boost or boom you let go of) bleeds off
@@ -190,7 +195,7 @@ CRUISE_FAR = (450000.0, 5.5)
 CRUISE_FLOOR = 1500.0
 CRUISE_TURN = 0.35
 CRUISE_OUT = 1.0
-CRUISE_OUT_SPEED = 600.0  # the game's MiniWarpExitSpeed
+CRUISE_OUT_SPEED = 950.0  # measured: the ship leaves pulse at ~950 m/s (MiniWarpExitSpeed says 600)
 CRUISE_OUT_ATMO = 0.3
 CRUISE_COOLDOWN = 2.0  # MiniWarpCooldownTime
 CRUISE_FILL = 3.0
@@ -215,9 +220,9 @@ CRUISE_DRAIN = 2.0
 CRUISE_LOW = 1000.0
 # AeroPak: warp speed eases in and out in log-speed space (a critically damped spring), so it starts gently,
 # swells, and settles at the pulse drive's top speed instead of doubling every third of a second
-WARP_W_UP = 2.2     # 1/s: ~2 s to reach full pulse speed
+WARP_W_UP = 12.0    # 1/s: the ship jumps to pulse speed at once after the charge (~0.4 s here, was ~2 s)
 WARP_W_DOWN = 4.0   # 1/s: slowing for a planet or a lower cap
-WARP_W_EXIT = 3.5   # 1/s: dropping out to MiniWarpExitSpeed in ~1.3 s
+WARP_W_EXIT = 15.0  # 1/s: the ship drops out of pulse in one frame (~0.3 s here, was ~1.3 s)
 CRUISE_TIERS = ((1000.0, 200000.0),)  # AeroPak: one warp stage (was three: 6, 50, 200 km/s), separate from boost
 CRUISE_DETENT = 0.4
 DOCK_ON = False
@@ -272,7 +277,7 @@ BRAKE_COOLDOWN = 0.8
 BRAKE_RELIGHT = 0.1
 HANDS_IDLE_DELAY = 0.2
 QUARTER_HANDS_HOLD = 0.45
-BRAKE_DRAG = 0.85  # AeroPak: gentler braking (was 1.6)
+BRAKE_DRAG = 1.0  # AeroPak: the ship's brake: speed halves every ~0.7 s (was 1.6, then 0.85)
 BURNER_IDLE_DELAY = 1.0
 BURNER_IDLE_SPEED = 6.0
 HARD_LAND_SPEED = 10.0
@@ -1868,19 +1873,29 @@ def fly_step(v, dt, fwd, right, cam_up, up, fw, st, cl, boost, drag_k=1.0, drags
         nv = nv + want * dt
         acc_ = SHIP_ACCEL.get(CUR_ENV) if SHIP_FEEL else None
         if not (acc_ and fw > 0):
-            _SHIP_PUSH[0] = 0.0
+            _SHIP_PUSH[0] = _SHIP_SHED[0] = 0.0
         if acc_ and fw > 0 and CUR_ENV != "water":
             # AeroPak: ship-style speed along your heading: the same top speed as before (thrust / drag),
             # reached at the ship's thrust with a soft arrival, and extra speed bled off at OverspeedBrake
             vt_ = THRUST_FWD * k_ * fw / max(1e-3, drag * drag_k)
             if a0_ < vt_:
+                _SHIP_SHED[0] = 0.0
                 full_ = acc_[1] if boost > 1.01 else acc_[0]
-                _SHIP_PUSH[0] = min(full_, _SHIP_PUSH[0] + full_ * dt / SHIP_JERK_TIME)
+                bt_ = SHIP_BOOST_TIME.get(CUR_ENV)
+                if bt_ and boost > 1.01:
+                    full_ = max(acc_[0], vt_ * (1.0 - 1.0 / boost) / bt_[0])
+                _SHIP_PUSH[0] = (min(full_, _SHIP_PUSH[0] + full_ * dt / SHIP_JERK_TIME) if SHIP_JERK_TIME > 0
+                                 else full_)
                 a1_ = a0_ + min(_SHIP_PUSH[0] * dt, (vt_ - a0_) * ease(dt, SHIP_ARRIVE))
             else:
                 _SHIP_PUSH[0] = 0.0
                 a1_ = vt_ + (a0_ - vt_) * math.exp(-SHIP_OVERSPEED * drag_k * dt)
                 drop_ = SHIP_DROP.get(CUR_ENV)
+                bt_ = SHIP_BOOST_TIME.get(CUR_ENV)
+                if bt_:
+                    # AeroPak: the extra speed goes in the ship's time, however much (the rate set as it starts)
+                    _SHIP_SHED[0] = max(_SHIP_SHED[0], 1.0, (a0_ - vt_) / bt_[1])
+                    drop_ = _SHIP_SHED[0]
                 if drop_:
                     a1_ = min(a1_, max(vt_, a0_ - drop_ * drag_k * dt))
             nv = nv + fwd * (a1_ - float(np.dot(nv, fwd)))
