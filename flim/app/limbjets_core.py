@@ -1742,7 +1742,7 @@ PAD_NATIVE = {
 }
 SI_DIGITAL_DATA = 17
 SI_FN = dict(get_ctrls=6, set_handle=9, cur_set=11, layers=15, digital=16)
-PAD_ACT = (("jump", 1), ("reload", 2), ("swap_weapon", 4), ("fire", 8))
+PAD_ACT = (("jump", 1), ("reload", 2), ("swap_weapon", 4), ("fire", 8), ("tagmarker", 16))
 _SI = dict(next_t=0.0, blocked=frozenset(), used=None, held=set(), ctx=(0.0, None, False), n_block=0, logged=0.0,
            act_h={})
 def _si_fn(vt, i, restype, *args):
@@ -3321,7 +3321,7 @@ def pose(st, comp, flying):
                          f"dive {getattr(st, 'dive', 0.0):.2f} flare {getattr(st, 'flare', 0.0):.2f} "
                          f"q {getattr(st, 'q_w', 0.0):.2f} trim {getattr(st, 'sp_trim', 0.0):5.1f} "
                          f"line {getattr(st, 'sp_line', 0.0):5.1f} loc {(getattr(st, 'lean_loc', None) or [0, 0])[0]:5.1f} "
-                         f"extra {getattr(st, 'sp_extra', 0.0):5.1f}")
+                         f"extra {getattr(st, 'sp_extra', 0.0):5.1f} guard {getattr(st, 'head_guard', 0.0):5.1f}")
         st.flip = kf > 0 and P >= (NOSE_UNFLIP_P if getattr(st, "flip", False) else NOSE_FLIP_P)
         if getattr(st, "in_water", False):
             P = min(P, WATER_PITCH_MAX)
@@ -3354,6 +3354,23 @@ def pose(st, comp, flying):
             tf -= ext_ * wx_
         if SPACE_LINE_SERVO:
             tf += _space_line_servo(st, sup is not None, a, dt) * wx_
+        if HEAD_GUARD and flying:
+            # AeroPak: the hard rule: the head never goes below the hips as you see it. Measures the drawn body line
+            # (hips -> head top) against the camera; past HEAD_LIMIT the lean backs off by the excess. One-sided: it
+            # does nothing in normal flight, so it can't rock the body.
+            try:
+                m_ = _drawn_body_line(st)
+            except Exception:
+                m_ = None
+            if m_ is not None:
+                st.sp_line = m_
+            g_ = getattr(st, "head_guard", 0.0)
+            if m_ is not None and abs(m_) > HEAD_LIMIT:
+                g_ = min(HEAD_GUARD_MAX, g_ + (abs(m_) - HEAD_LIMIT) * HEAD_GUARD_GAIN * dt)
+            else:
+                g_ = max(0.0, g_ - HEAD_GUARD_RELAX * dt)
+            st.head_guard = g_
+            tf -= g_ if (m_ is None or m_ >= 0.0) else -g_
         if ks and (not kf or (kf > 0 and _quarter_side(st))):
             tr = -(SPACE_STRAFE_BANK if sup is not None else STRAFE_BANK) * ks
         elif kf > 0:
@@ -5198,7 +5215,12 @@ def _map_export(st):
 # AeroPak: the stock jetpack animation bends the torso ~52 deg in space. Straighten the spine (unfold) so the
 # body is one straight line and the whole body takes the lean (max 88 deg: the head is never below the feet),
 # instead of tilting the root 52 deg less (that left the legs hanging and the torso folded: a jackknife).
-SPACE_UNFOLD = True
+SPACE_UNFOLD = False
+HEAD_GUARD = True
+HEAD_LIMIT = 80.0       # deg: the drawn hips->head line past this from upright (on screen) is too far
+HEAD_GUARD_GAIN = 8.0   # 1/s
+HEAD_GUARD_MAX = 120.0  # deg of lean it may take back
+HEAD_GUARD_RELAX = 25.0 # deg/s it gives back once you're safe
 SPACE_ROOT_CORR = False
 UNFOLD_MAX = 80.0
 def _node_parent(h):

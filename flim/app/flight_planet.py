@@ -453,6 +453,7 @@ class PadRoute:
         return b
 ROUTE = PadRoute()
 keys.ROUTE[0] = ROUTE.route
+TAG_UNTIL = [0.0]  # AeroPak: pressing the game's own tag (marker) action until then
 BLAST = [False]  # AeroPak: Cross firing the blaster while flying (the game's own R2 fire is hidden then)
 def fire_held():
     if bool(_gaks(0x01) & 0x8000) or BLAST[0]:
@@ -3695,6 +3696,7 @@ def main():
                     status(f"AeroPull: pulling you to {tg_['name']}", "ready")
                 elif press_ and ap_sight is not None:
                     ap_beacon = ap_sight
+                    TAG_UNTIL[0] = now + 0.25  # AeroPak: the game's own tag marks it
                     status(f"AeroPull beacon on {ap_beacon['name']}: press Cross again to be pulled there", "speed_up")
                 BLAST[0] = bool(btn_ and ap is None and ap_sight is None and ap_beacon is None)
                 if BLAST[0] and press_ and not ap_told:
@@ -4283,7 +4285,8 @@ def main():
             force_, supp_ = 0, 0
         if suspended:
             force_, supp_ = 0, 0x3F
-        PAD_SHARE.write(PAD, 0, force=force_, suppress=supp_, act=ROUTE.bits(now) | (xpad.PAD_ACT["fire"] if BLAST[0] else 0))
+        PAD_SHARE.write(PAD, 0, force=force_, suppress=supp_, act=ROUTE.bits(now) | (xpad.PAD_ACT["fire"] if BLAST[0] else 0)
+                         | (xpad.PAD_ACT["tagmarker"] if now < TAG_UNTIL[0] else 0))
         thr_fl_ = ((8 if space else 0) | (16 if cruise else 0) | (64 if suspended else 0)
                    | (256 if on and skimming else 0)
                    | (32 if on and (ip_charge or (down("SHIFT") and not cruise and fw > 0)) else 0)  # AeroPak: charging: lean in

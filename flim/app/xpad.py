@@ -522,7 +522,7 @@ class FlightPad:
         except Exception:
             pass
 PAD_SHM_NAME, PAD_SHM_SIZE, PAD_SHM_FMT = "IronManFlightPad", 64, "<dIIiffffIII"
-PAD_ACT = dict(jump=1, reload=2, swap_weapon=4, fire=8)  # AeroPak: fire = the blaster on Cross
+PAD_ACT = dict(jump=1, reload=2, swap_weapon=4, fire=8, tagmarker=16)  # AeroPak: fire = the blaster on Cross
 PAD_VKS = (0x57, 0x41, 0x53, 0x44, 0x52, 0x46, 0x10, 0x11, 0x20)
 class PadShare:
     def __init__(self):
