@@ -2914,13 +2914,11 @@ def main():
                         f8 = True  # take off (or, held again while landing, drop now)
                         landing = False
                     elif not space and alt_ is not None and alt_ < LAND_NEAR:
-                        landing = True
+                        landing, throttle = True, 0.0  # AeroPak: the throttle left forward no longer calls it off
                         status("landing", "speed_down")
-                    elif space and alt_ is not None and alt_ < LAND_NEAR_SPACE:
-                        landing = True
-                        status("landing on the planet below", "speed_down")
                     else:
-                        f8 = True  # high up: drop out of the sky
+                        f8 = True  # high up, or in space: flight off (in space it used to start a landing on the
+                        # planet below, which the throttle called off at once, so the double-tap did nothing)
             else:
                 fly_hold_t = now
         fly_hold_lock = sq_
