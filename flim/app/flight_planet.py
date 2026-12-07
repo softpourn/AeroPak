@@ -682,6 +682,27 @@ class HazardShield:
         except Exception:
             pass
 hazard_shield = HazardShield()
+# AeroPak: the old AeroSkimJetpack game mod (GAMEDATA\MODS) sets the on-foot space jetpack / spacewalk to ship
+# strength (force 320, top 650 m/s); with flight off in space that flung you round in ~300 m circles at
+# ~500 m/s. These caps (tested in game 2026-12-07: the glitch went away) are written at every start; values
+# already below them (a vanilla game) are left alone. They are not put back on quit.
+SPACE_JET_CAPS = {0x1870: 15.0, 0x1874: 20.0, 0x1878: 30.0, 0x187C: 15.0,  # SpaceJetpack Force/Ignition/MaxSpeed/Up
+                  0x188C: 15.0, 0x18A0: 30.0}                              # Spacewalk Force / MaxSpeed
+def tame_space_jetpack():
+    try:
+        g_ = BASE + O.rva("waterspeed.BLOCK") - 0x1A60
+        n_ = 0
+        for o, cap in SPACE_JET_CAPS.items():
+            if pm.read_float(g_ + o) > cap:
+                pm.write_float(g_ + o, cap)
+                n_ += 1
+        if n_:
+            print(f"space jetpack: {n_} over-strong value(s) from another mod tamed (no more flinging with flight off)",
+                  flush=True)
+    except Exception as e:
+        print(f"space jetpack: couldn't check it ({e!r})", flush=True)
+if BASE:
+    tame_space_jetpack()
 def cam_axes():
     r = viewdir.cam_axes(pm, BASE) if viewdir is not None and BASE is not None else None
     if r is None:
