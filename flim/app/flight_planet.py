@@ -1072,6 +1072,10 @@ LAUNCH_V0 = 80.0        # m/s off the ground
 LAUNCH_ACC = 450.0      # m/s per s
 LAUNCH_SPEED = 1600.0   # m/s at most
 LAUNCH_MAX_T = 30.0     # s: gives up if space never comes
+TURN_BLEED_K = 0.06      # AeroPak: 1/s of speed lost at a full-rate turn (0 = off)
+TURN_BLEED_FREE = 25.0   # deg/s of turning that costs nothing
+TURN_BLEED_FULL = 70.0   # deg/s where the bleed is full
+TURN_BLEED_FROM = 40.0   # m/s: slower than this, no bleed
 ARRIVAL_CONE = math.cos(math.radians(25.0))
 ARRIVAL_MIN_SPEED = 50.0
 def arrival(v):
@@ -2242,6 +2246,7 @@ def main():
     fly_hold_t, ap_beacon, ap_btn_was = None, None, False  # AeroPak: R2 hold start, placed beacon, Cross last loop
     ap, ap_hold_t, ap_say = None, None, 0.0  # AeroPak: AeroPull state, when fire went down, next countdown line
     ap_pending, foot_ap_was = None, False  # AeroPak: an on-foot pull waiting for the take-off; L2 + Cross last loop
+    turn_dir = None  # AeroPak: last loop's flight direction (the turn bleed)
     launch, launch_c, launch_bz = None, None, 0.0  # AeroPak: the ground launch: running, charging since, next rumble
     warp_lr = 0.0  # AeroPak: warp speed's rate of change in log space (1/s)
     cruise_fx = 0.0
@@ -3794,6 +3799,15 @@ def main():
             v, want = fly_step(v, dt, fwd, right, cam_up, up, fw, st, cl, boost, 1.0 - (1.0 - SONIC_DRAG) * sonic,
                                (SPACE_DRAG_THRUST, SPACE_DRAG_COAST) if space else None,
                                None if space or not THROTTLE_MODE else HOVER_MOVE_SPEED)
+            # AeroPak: like a ship, a hard turn bleeds a little speed (about 12% over a long hard turn); gentle ones don't
+            sp_tb_ = float(np.linalg.norm(v))
+            if (TURN_BLEED_K > 0.0 and turn_dir is not None and sp_tb_ > TURN_BLEED_FROM and ap is None
+                    and launch is None and not cruise and pull is None and dt > 0.0):
+                rate_ = math.degrees(math.acos(max(-1.0, min(1.0, float(np.dot(v / sp_tb_, turn_dir)))))) / dt
+                x_ = min(1.0, max(0.0, (rate_ - TURN_BLEED_FREE) / (TURN_BLEED_FULL - TURN_BLEED_FREE)))
+                if x_ > 0.0:
+                    v = v * math.exp(-TURN_BLEED_K * x_ * dt)
+            turn_dir = v / sp_tb_ if sp_tb_ > 1.0 else None
             if not space and now < entry_brake_until and up is not None:
                 # AeroPak: arriving from space you can be doing 1 km/s+ a kilometre up: the atmosphere bleeds
                 # the speed off and holds the dive back for a few seconds so you don't slam into the ground
