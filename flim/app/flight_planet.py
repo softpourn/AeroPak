@@ -529,6 +529,8 @@ except Exception as e:
     HAND_GLOW = None
 import watercam
 water_cam = watercam.WaterCam(pm, BASE)
+if water_cam.repaired:
+    print("water cameras: put back the game's own (a crash had left them changed)", flush=True)
 import swimswap
 swim_anims = swimswap.SwimSwaps()
 import waterspeed

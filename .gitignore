@@ -22,3 +22,5 @@ flim/app/config.json
 flim/app/flight_out.txt
 flim/app/*.flag
 flim/app/*.pkl
+
+flim/app/watercam_stock.bin
