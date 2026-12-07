@@ -876,6 +876,14 @@ def hud_markers():
         out = []
     _hud_cache[1] = out
     return out
+def hud_tags():
+    """AeroPak: how many of the game's own Tagged markers (type 0x8) are on your HUD."""
+    try:
+        data = struct.unpack("<Q", pm.read_bytes(BASE + viewdir.DATA_PTR, 8))[0]
+        arr = data + HUD_MARKERS
+        return sum(pm.read_bytes(arr + i * HUD_MARKER_SIZE + 0x10 + 0x291, 1)[0] == 0x8 for i in range(128))
+    except Exception:
+        return -1
 def marker_targets(me):
     out = []
     sf, fr = station(), freighter()
@@ -2239,6 +2247,7 @@ def main():
     comet_w = 0.0  # AeroPak: the comet trail / camera pull-back weight
     speed_frac = 0.0  # AeroPak: speed / top speed (the hands' stardust reads it)
     ap_sight, ap_sight_t, ap_seen, ap_told = None, 0.0, None, False  # AeroPak: pull target in your sights
+    tag_chk = None  # AeroPak: (check time, Tagged markers before) after a beacon presses the game's tag
     appr_t, appr_bodies, appr_say = 0.0, [], None  # AeroPak: approach slowdown
     fly_hold_lock, landing = False, False  # AeroPak: Square down last loop; take-off / landing
     ground_ref = None  # AeroPak: sea-level height of the ground where you last took off / landed / are landing
@@ -3937,6 +3946,7 @@ def main():
                 elif press_ and ap_sight is not None:
                     ap_beacon = ap_sight
                     TAG_UNTIL[0] = now + 0.25  # AeroPak: the game's own tag marks it
+                    tag_chk = (now + 1.5, hud_tags())
                     status(f"AeroPull beacon on {ap_beacon['name']}: press Cross again to be pulled there", "speed_up")
                 BLAST[0] = bool(btn_ and ap is None and ap_sight is None and ap_beacon is None and launch_c is None
                                 and not ld_aim_)
@@ -3950,6 +3960,11 @@ def main():
                 BLAST[0] = bool(btn_ and launch_c is None and not ld_aim_)
                 if not on or (ap_beacon is not None and bool(ap_beacon.get("planet")) == space):
                     ap_beacon = None
+            if tag_chk is not None and now >= tag_chk[0]:
+                n_ = hud_tags()
+                print("AeroPull beacon: the game's tag " + ("shows on your HUD" if n_ > tag_chk[1] >= 0 else
+                      f"did not show (Tagged markers {tag_chk[1]} -> {n_})"), flush=True)
+                tag_chk = None
             aeropull_guard(ap is not None or ap_sight is not None)
             if ap is not None and ((space if ap.get("planet") else not space) or not on or fin_ < 0 or now - brake_t < BRAKE_TIME or not player):
                 status("AeroPull let go" + (" (braked)" if fin_ < 0 or now - brake_t < BRAKE_TIME else ""))
