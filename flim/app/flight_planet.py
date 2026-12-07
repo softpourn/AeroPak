@@ -27,6 +27,10 @@ _SCRIPT_MUTEX = _control.Mutex("Local\\IronManFlightScript")
 if _SCRIPT_MUTEX.taken:
     print("the flight script is already running (one at a time): this copy stops", flush=True)
     sys.exit(3)
+_OTHERS = _control.other_script_pids()
+if _OTHERS:
+    print(f"the flight script is already running (process {', '.join(map(str, _OTHERS))}): this copy stops", flush=True)
+    sys.exit(3)
 class _NullServer:
     def __getattr__(self, name):
         return lambda *a, **k: ([] if name == "poll" else False if name == "panel" else None)

@@ -2,6 +2,7 @@ import ctypes
 import ctypes.wintypes as wt
 import mmap
 import os
+import re
 import struct
 import sys
 import threading
@@ -151,6 +152,34 @@ def runs_script(pid, name="flight_planet", h=None):
     finally:
         if own:
             _kx.CloseHandle(h)
+def other_script_pids(name="flight_planet.py"):
+    """AeroPak: other running processes whose command line runs this script (not us, not our py.exe parent).
+    A second guard beside the mutex: two copies once ran side by side and fought over the jetpack."""
+    skip = {os.getpid(), os.getppid()}
+    try:
+        arr = (wt.DWORD * 4096)()
+        got = wt.DWORD(0)
+        if not ctypes.WinDLL("psapi").EnumProcesses(arr, ctypes.sizeof(arr), ctypes.byref(got)):
+            return []
+        out = []
+        for pid in arr[:got.value // ctypes.sizeof(wt.DWORD)]:
+            if not pid or pid in skip:
+                continue
+            h = _kx.OpenProcess(0x1000, False, int(pid))
+            if not h:
+                continue
+            try:
+                cl = command_line_h(h) or ""
+            finally:
+                _kx.CloseHandle(h)
+            toks = [t.strip('"') for t in re.findall(r'"[^"]*"|\S+', cl)]
+            exe = os.path.basename(toks[0]).lower() if toks else ""
+            if exe in ("py.exe", "py", "python.exe", "python", "pythonw.exe") and "-c" not in toks[1:3] and any(
+                    os.path.basename(t).lower() == name for t in toks[1:]):
+                out.append(int(pid))
+        return out
+    except Exception:
+        return []
 REUSE_SLACK = 30.0
 def same_process(pid, started, created=None):
     if not pid or not started or started <= 0.0:
