@@ -1736,12 +1736,13 @@ PAD_NATIVE = {
     0x0004: ("showhud", "bin_prevmode"),
     0x0010: ("inventory", "skipmessage"),
     0x0020: ("pause_menu",),
+    0x20000: ("fire",),  # AeroPak: R2 thrusts while flying; Cross fires (injected)
     0x10000: ("analysis",),
     0x20000: ("fire", "terrain_edit", "binoc_scan"),
 }
 SI_DIGITAL_DATA = 17
 SI_FN = dict(get_ctrls=6, set_handle=9, cur_set=11, layers=15, digital=16)
-PAD_ACT = (("jump", 1), ("reload", 2), ("swap_weapon", 4))
+PAD_ACT = (("jump", 1), ("reload", 2), ("swap_weapon", 4), ("fire", 8))
 _SI = dict(next_t=0.0, blocked=frozenset(), used=None, held=set(), ctx=(0.0, None, False), n_block=0, logged=0.0,
            act_h={})
 def _si_fn(vt, i, restype, *args):

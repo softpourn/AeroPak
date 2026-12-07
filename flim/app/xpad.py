@@ -200,8 +200,10 @@ class Pad:
 PAD_NAMES = set(BUTTONS) | {"LT", "RT"}
 PAD_DEFAULTS = dict(
     enabled="yes",
-    fly_toggle="A",
-    climb="A",  # AeroPak: Cross climbs (the stick thrusts);: AeroSkim's layout, Y / X up / down, B boost
+    fly_toggle="B",    # AeroPak: double-tap Circle to stop flying (hover with the jetpack + hold R2 starts)
+    fly_hold="RT",     # AeroPak: while hovering on the jetpack, hold this to start flying
+    aeropull="A",      # AeroPak: Cross = AeroPull (beacon, then pull) on a noncombatant, the blaster otherwise
+    climb="Y",         # AeroPak: Triangle up, Square down
     descend="X",
     roll_left="LB",
     roll_right="RB",
@@ -209,7 +211,7 @@ PAD_DEFAULTS = dict(
     faster="RIGHT",
     slower="LEFT",
     sonic_boom="LB+RB",  # AeroPak: the warp, like the game's pulse drive (L1 + R1 held)
-    throttle_up="none",  # AeroPak: the left stick thrusts, L2 brakes
+    throttle_up="RT",  # AeroPak: R2 thrusts, L2 brakes
     throttle_down="LT",
     hard_brake="none",
     steer="no",        # AeroPak: flying, the left stick steers like a ship; the right stick looks around
@@ -227,7 +229,7 @@ PAD_DEFAULTS = dict(
 )
 PULSE = 0.06
 FLIGHT_ONLY = ("climb", "descend", "roll_left", "roll_right", "afterburner", "faster", "slower",
-               "sonic_boom", "hard_brake", "quit", "throttle_up", "throttle_down")
+               "sonic_boom", "hard_brake", "quit", "throttle_up", "throttle_down", "aeropull", "fly_toggle")
 RETIRED_PAD = ("shoulder_swap", "barrel_left", "barrel_right")
 FLICK_WINDOW = 0.4
 TRIGGER_BITS = dict(LT=0x10000, RT=0x20000)
@@ -520,7 +522,7 @@ class FlightPad:
         except Exception:
             pass
 PAD_SHM_NAME, PAD_SHM_SIZE, PAD_SHM_FMT = "IronManFlightPad", 64, "<dIIiffffIII"
-PAD_ACT = dict(jump=1, reload=2, swap_weapon=4)
+PAD_ACT = dict(jump=1, reload=2, swap_weapon=4, fire=8)  # AeroPak: fire = the blaster on Cross
 PAD_VKS = (0x57, 0x41, 0x53, 0x44, 0x52, 0x46, 0x10, 0x11, 0x20)
 class PadShare:
     def __init__(self):

@@ -453,8 +453,18 @@ class PadRoute:
         return b
 ROUTE = PadRoute()
 keys.ROUTE[0] = ROUTE.route
+BLAST = [False]  # AeroPak: Cross firing the blaster while flying (the game's own R2 fire is hidden then)
 def fire_held():
-    return bool(_gaks(0x01) & 0x8000) or (PAD.enabled and PAD.active and PAD.pad.rt > 0.5)
+    if bool(_gaks(0x01) & 0x8000) or BLAST[0]:
+        return True
+    return PAD.enabled and PAD.active and not PAD.flying and PAD.pad.rt > 0.5
+def aeropull_btn():
+    """AeroPak: the AeroPull / blaster button held: Cross on the pad, the left mouse button on keyboard."""
+    if bool(_gaks(0x01) & 0x8000):
+        return True
+    return PAD.enabled and PAD.active and PAD._val(PAD.cfg.get("aeropull") or ()) > 0.5
+FLY_HOLD_TIME = 0.35  # AeroPak: s of R2 held while hovering on the jetpack before flight starts
+FLY_HOLD_BURN = 0.35  # s since the jetpack last burned that still counts as hovering
 pm = pymem.Pymem("NMS.exe")
 def rd(addr):
     return np.frombuffer(pm.read_bytes(addr, 12), dtype=np.float32).astype(np.float64)
@@ -1961,6 +1971,7 @@ def main():
     comet_w = 0.0  # AeroPak: the comet trail / camera pull-back weight
     speed_frac = 0.0  # AeroPak: speed / top speed (the hands' stardust reads it)
     ap_sight, ap_sight_t, ap_seen, ap_told = None, 0.0, None, False  # AeroPak: pull target in your sights
+    fly_hold_t, ap_beacon, ap_btn_was = None, None, False  # AeroPak: R2 hold start, placed beacon, Cross last loop
     ap, ap_hold_t, ap_say = None, None, 0.0  # AeroPak: AeroPull state, when fire went down, next countdown line
     warp_lr = 0.0  # AeroPak: warp speed's rate of change in log space (1/s)
     cruise_fx = 0.0
@@ -2360,6 +2371,8 @@ def main():
                    "speed_up" if ship_arms else "speed_down")
         if (on and ship_arms) != arsenal.state.on and arsenal.state.ready:
             arsenal.set_ship(on and ship_arms)
+        if not on:
+            BLAST[0], ap_beacon, ap_btn_was = False, None, False
         if _ap_guard and (not on or not FG[0]):
             aeropull_guard(False)  # AeroPak: give the multitool its rounds back
         kl_ = arsenal.state.keep_loaded() if not _ap_guard else None
@@ -2570,8 +2583,17 @@ def main():
                                       "disarmed: double-tap Space won't lift you off")
                        + (" (once you've landed)" if on and not armed else ""), "ready" if armed else "speed_down")
         pad_tap = PAD.take_tap()
-        if pad_tap and not tapped and dock is None:
+        if pad_tap and not tapped and dock is None and on:  # AeroPak: double-tap Circle only stops flying
             taps.tap_gap, tapped = pad_tap, True
+        # AeroPak: hovering on the jetpack, hold R2 to start flying
+        fh_ = PAD.cfg.get("fly_hold") or ()
+        if (not on and fg and dock is None and PAD.enabled and PAD.active and fh_ and PAD._val(fh_) > 0.5
+                and 0.0 < now - jet_signals()[0] < FLY_HOLD_BURN):
+            fly_hold_t = fly_hold_t if fly_hold_t is not None else now
+            if now - fly_hold_t >= FLY_HOLD_TIME and not tapped:
+                f8, fly_hold_t = True, None  # starts like F8 (gravity from the game, not from a double-tap)
+        else:
+            fly_hold_t = None
         if f8 or tapped:
             if not on and refinder.cands and not addresses_ok():
                 m_ = refinder.match()
@@ -3529,36 +3551,45 @@ def main():
                     v = v * max(CRUISE_OUT_SPEED / sp_, math.exp(-dt / cruise_out))
             cruise_fx += ((1.0 if cruise else 0.0) - cruise_fx) * ease(dt, 0.2 if cruise else 0.8)
             # AeroPak: AeroPull
-            # the multitool's fire is AeroPull while flying in space: aimed at a noncombatant it pulls
-            if AP_ON and space and on and player and fwd is not None and ap is None and pull is None:
-                if now >= ap_sight_t:
+            # AeroPak: Cross is AeroPull while flying in space. Aimed at a noncombatant (planet, station, freighter,
+            # the Anomaly) a press places an invisible beacon on it; the next press pulls you to the beacon. Aimed
+            # at nothing it pulls to, Cross is the blaster (the game's own fire, while held).
+            btn_ = on and aeropull_btn()
+            press_ = btn_ and not ap_btn_was
+            ap_btn_was = btn_
+            if AP_ON and space and on and player and fwd is not None and pull is None:
+                if now >= ap_sight_t and ap is None:
                     ap_sight_t = now + AP_SIGHT_EVERY
                     try:
                         ap_sight = aeropull_pick(rd(player + 0x360), fwd)
                     except Exception:
                         ap_sight = None
                     if ap_sight is not None and (ap_seen is None or ap_seen != ap_sight["name"]):
-                        print(f"AeroPull: {ap_sight['name']} in your sights (fire to pull)", flush=True)
+                        print(f"AeroPull: {ap_sight['name']} in your sights (Cross: place a beacon)", flush=True)
                     ap_seen = ap_sight["name"] if ap_sight is not None else None
-                if fire_held():
-                    ap_hold_t = ap_hold_t if ap_hold_t is not None else now
-                    if ap_sight is None and not ap_told:
-                        ap_told = True
-                        print("AeroPull: nothing to pull in your sights (planets, stations, freighters, the Anomaly); "
-                              "firing as a weapon", flush=True)
-                    if ap_sight is not None and now - ap_hold_t >= AP_HOLD:
-                        tg_ = ap_sight
-                        cruise, cruise_lvl, ip_auto = False, 0.0, None
-                        ap = dict(t=tg_, i=0, spd=max(float(np.linalg.norm(v)), CRUISE_MIN), lr=0.0, t0=now)
-                        ap_say = now
-                        status(f"AeroPull: {tg_['name']}", "ready")
-                        ap_hold_t = None
-                else:
-                    ap_hold_t, ap_told = None, False
+                if press_ and ap is not None:
+                    status("AeroPull let go")
+                    ap, BLAST[0] = None, False
+                elif press_ and ap_beacon is not None and (ap_sight is None or ap_sight["name"] == ap_beacon["name"]):
+                    tg_ = ap_beacon
+                    cruise, cruise_lvl, ip_auto = False, 0.0, None
+                    ap = dict(t=tg_, i=0, spd=max(float(np.linalg.norm(v)), CRUISE_MIN), lr=0.0, t0=now)
+                    ap_say, ap_beacon = now, None
+                    status(f"AeroPull: pulling you to {tg_['name']}", "ready")
+                elif press_ and ap_sight is not None:
+                    ap_beacon = ap_sight
+                    status(f"AeroPull beacon on {ap_beacon['name']}: press Cross again to be pulled there", "speed_up")
+                BLAST[0] = bool(btn_ and ap is None and ap_sight is None and ap_beacon is None)
+                if BLAST[0] and press_ and not ap_told:
+                    ap_told = True
+                    print("blaster (nothing to pull in your sights)", flush=True)
+                if not btn_:
+                    ap_told = False
             else:
                 ap_sight, ap_seen = (ap_sight if ap is not None else None), None
-                if ap is None:
-                    ap_hold_t = None
+                BLAST[0] = bool(btn_)  # on a planet Cross is just the blaster
+                if not on or not space:
+                    ap_beacon = None
             aeropull_guard(ap is not None or ap_sight is not None)
             if ap is not None and (not space or not on or fin_ < 0 or now - brake_t < BRAKE_TIME or not player):
                 status("AeroPull let go" + (" (braked)" if fin_ < 0 or now - brake_t < BRAKE_TIME else ""))
@@ -3616,8 +3647,9 @@ def main():
                         status(f"AeroPull: at {tg_['name']}", "ready")
                         ap = None
             try:
-                aeropull_share((ap["t"]["aim"] - rd(player + 0x360)) if (ap is not None and player) else None,
-                               1.0 if ap is not None else 0.0)
+                tgt_ = ap["t"] if ap is not None else ap_beacon  # AeroPak: the hand reaches for the beacon too
+                aeropull_share((tgt_["aim"] - rd(player + 0x360)) if (tgt_ is not None and player) else None,
+                               1.0 if tgt_ is not None else 0.0)
             except Exception:
                 aeropull_share(None)
             if not cruise and cruise_fx < 0.01:
@@ -4075,7 +4107,7 @@ def main():
             force_, supp_ = 0, 0
         if suspended:
             force_, supp_ = 0, 0x3F
-        PAD_SHARE.write(PAD, 0, force=force_, suppress=supp_, act=ROUTE.bits(now))
+        PAD_SHARE.write(PAD, 0, force=force_, suppress=supp_, act=ROUTE.bits(now) | (xpad.PAD_ACT["fire"] if BLAST[0] else 0))
         thr_fl_ = ((8 if space else 0) | (16 if cruise else 0) | (64 if suspended else 0)
                    | (256 if on and skimming else 0)
                    | (32 if on and (ip_charge or (down("SHIFT") and not cruise and fw > 0)) else 0))  # AeroPak: charging: lean in
