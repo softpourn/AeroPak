@@ -473,6 +473,15 @@ LAND_NEAR = 300.0         # AeroPak: m above the planet's sea level: closer than
 LAND_NEAR_SPACE = 25000.0  # m: in space this near a planet, holding Square brings you down onto it
 LAND_DESCENT = (5.0, 45.0)  # m/s down: slowest near the ground, fastest high up (altitude / 2.5 between)
 LAND_SIDE_TC = 0.6         # s: sideways drift dies away while landing
+def sea_alt_at(p, me):
+    """AeroPak: metres above the nearest planet's sea-level sphere of world point p (me = where you are)."""
+    try:
+        ob = obstacles()
+        if ob is None or not ob[1]:
+            return None
+        return min(float(np.linalg.norm(p - (me + c))) - float(r) for c, r in ob[1])
+    except Exception:
+        return None
 def planet_alt():
     """AeroPak: metres above the nearest planet's sea-level sphere, or None."""
     try:
@@ -2219,6 +2228,7 @@ def main():
     ap_sight, ap_sight_t, ap_seen, ap_told = None, 0.0, None, False  # AeroPak: pull target in your sights
     appr_t, appr_bodies, appr_say = 0.0, [], None  # AeroPak: approach slowdown
     fly_hold_lock, landing = False, False  # AeroPak: Square down last loop; take-off / landing
+    ground_ref = None  # AeroPak: sea-level height of the ground where you last took off / landed / are landing
     auto_land = False  # AeroPak: the landing a planet pull ends in: lands you by itself (thrust can't call it off)
     fly_hold_t, ap_beacon, ap_btn_was = None, None, False  # AeroPak: R2 hold start, placed beacon, Cross last loop
     ap, ap_hold_t, ap_say = None, None, 0.0  # AeroPak: AeroPull state, when fire went down, next countdown line
@@ -2950,6 +2960,7 @@ def main():
                 else:
                     last_up = up
                     on, v, grounded_since = True, up * 6.0, None
+                    ground_ref = planet_alt()  # AeroPak: the ground you took off from
                     if charstate.in_water(states):
                         v = np.zeros(3)
                     steer = Steer(up, pitch_steers=CAMERA_PITCH_STEERS)
@@ -3237,6 +3248,7 @@ def main():
                     space_cam = (now + SPACE_CAM_HOLD, planet_pitch)
                     relight = True
                     print("left the atmosphere: SPACE 6-axis flight", flush=True)
+                    ground_ref = None  # AeroPak: the next planet's ground is unknown
             if not space and BASE is not None and viewdir is not None:
                 gu4 = game_up()
                 ax4 = viewdir.cam_axes(pm, BASE)
@@ -3995,6 +4007,7 @@ def main():
                         status(f"AeroPull: at {tg_['name']}", "ready")
                         if ap.get("planet"):
                             landing = auto_land = True  # AeroPak: on a planet the pull ends in a landing there
+                            ground_ref = sea_alt_at(tg_["aim"], me_ap)  # the marker sits on the ground there
                         ap = None
             try:
                 tgt_ = ap["t"] if ap is not None else ap_beacon  # AeroPak: the hand reaches for the beacon too
@@ -4364,7 +4377,12 @@ def main():
                             ap_say = now
                 else:
                     alt_ = planet_alt()
-                    want_ = -max(LAND_DESCENT[0], min(LAND_DESCENT[1], (alt_ if alt_ is not None else 30.0) / 2.5))
+                    if alt_ is not None and ground_ref is not None:
+                        alt_ -= ground_ref  # AeroPak: above the ground we know, not sea level
+                    if alt_ is not None and alt_ <= 0.0:
+                        want_ = -2.0 * LAND_DESCENT[0]  # the ground is lower than we knew: keep coming down gently
+                    else:
+                        want_ = -max(LAND_DESCENT[0], min(LAND_DESCENT[1], (alt_ if alt_ is not None else 30.0) / 2.5))
                     vu_ = float(np.dot(v, up))
                     vh_ = (v - up * vu_) * math.exp(-dt / LAND_SIDE_TC)
                     vu_ += (want_ - vu_) * ease(dt, 0.4)
@@ -4527,6 +4545,7 @@ def main():
                         if hard:
                             speedfx.punch(0.0, -0.3, 0.4)
                         status(f"landed{' hard' if hard else ''}: flight OFF")
+                        ground_ref = planet_alt()
                 else:
                     grounded_since = None
             else:
