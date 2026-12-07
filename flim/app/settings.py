@@ -52,7 +52,7 @@ DEFAULTS = {
     "sound": dict(cues="yes", sound_volume=1000, suit_sounds="yes", boom_sounds="yes",
                   interplanetary="yes", hum_volume=0.55),
     "hud": dict(hud="yes", space_map="yes", shock_waves="yes"),
-    "effects": dict(style="minimal", warp_effects="yes", warp_blur="no", warp_glow="no", limb_flames="no", pose="jetpack",
+    "effects": dict(style="minimal", warp_effects="yes", warp_blur="no", warp_glow="no", limb_flames="no", hand_beam="RAINBOW", pose="jetpack",
                     hazard_effects_in_flight="no", hazard_damage_in_flight="no"),
     "panel": dict(always_on_top="no", open_with_flight="no", confirm_quit="yes", warm_start="yes"),
     "debug": dict(flight_log="no", verbose="no"),
@@ -62,7 +62,8 @@ KEY_SETTINGS = ("forward", "back", "left", "right", "fly_toggle", "climb", "desc
 MOVE_KEYS = ("forward", "back", "left", "right", "climb", "descend")
 CHOICES = {("flight", "afterburner_mode"): ("toggle", "hold"), ("effects", "pose"): ("jetpack", "ironman"),
            ("effects", "style"): ("minimal", "full"),
-           ("boom", "mode"): ("auto", "manual")}
+           ("boom", "mode"): ("auto", "manual"),
+           ("effects", "limb_flames"): ("no", "yes", "stardust", "beams")}
 LEGACY = {("hud", "hud"): {"gauge": "yes", "classic": "yes"},
           ("sound", "interplanetary"): {"mine": "yes", "classic": "yes"}}
 RANGES = {("flight", "start_speed"): (1, 500), ("flight", "min_speed"): (1, 500),
@@ -119,7 +120,7 @@ def _coerce(sec, name, text, default, warn):
             warn(f"settings.ini: '{name} = {t}' isn't a key name I know, using {default}")
             return key_code(default)
         return code
-    if isinstance(default, str) and default.lower() in TRUE + FALSE:
+    if isinstance(default, str) and default.lower() in TRUE + FALSE and (sec, name) not in CHOICES:
         s = str(t).lower()
         if s in TRUE:
             return True
