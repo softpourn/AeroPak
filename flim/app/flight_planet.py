@@ -2312,6 +2312,7 @@ def main():
             burn_was = burning = False
             speedfx.update(dt, 0.0, 0.0)
             speedfx.level_cam(False)
+            speedfx.shake_speed(dt, None)
             water_cam.update(False)
         hud(on, burning or sonic > 0 or cruise, ab_fuel, ab_locked, boom.meter,
             max(sonic, cruise_fx),
@@ -3775,6 +3776,8 @@ def main():
                 continue
             warp_amt_ = cruise_fx * min(1.0, (float(np.linalg.norm(v)) / CRUISE_MAX) ** 0.35) if cruise_fx > 0 else 0.0
             speedfx.level_cam(bool(SET.camera.get("level_camera", True)) and not water)
+            top_s_ = max(1.0, MAX_SPEED * (THRUST_FWD / 18.0 / SPACE_DRAG_THRUST if space else MPS_LEVEL))
+            speedfx.shake_speed(dt, 1.6 if cruise else float(np.linalg.norm(v)) / top_s_)
             if str(SET.effects.get("style", "minimal")).lower() == "minimal":
                 # AeroPak: the minimal style: only the camera easing back with speed, and a light blur
                 top_ = max(1.0, MAX_SPEED * (THRUST_FWD / 18.0 / SPACE_DRAG_THRUST if space else MPS_LEVEL))

@@ -40,6 +40,14 @@ blur_on = True
 # rises further as you pitch (the slope adjusts), so you look down on yourself. While flying these are
 # flattened; landing puts the game's own values back. (field offset, value in flight)
 LEVEL_CAM = True
+# AeroPak: the game's camera shakes (GcCameraGlobals.CameraShakeTable, 0xC0 per entry, Name at 0x70,
+# StrengthScale at 0xA0). While flying: none at a hover; the jetpack / atmosphere / speed shakes come in only at
+# high speed, as a speed cue. Rocket boots' big shake stays off in flight. Stock scales put back when not flying.
+SHAKE_TABLE = G + 0x4A00
+SHAKE_STOCK = {"JETPACK": 1.0, "ATMOSPHERESHAKE": 1.0, "SPEEDSHAKE": 1.0, "ROCKETBOOTS": 500.0}
+SHAKE_AT_SPEED = {"JETPACK": 2.0, "ATMOSPHERESHAKE": 1.5, "SPEEDSHAKE": 1.5, "ROCKETBOOTS": 0.0}  # x stock, full speed
+SHAKE_FROM = (0.45, 1.3)   # speed / top speed: where the shake starts, and where it's full (boost reaches it)
+SHAKE_EASE = 0.5           # s
 LEVEL_FIELDS = ((CAM + 0x80, 0.0),    # OffsetY: the look point's height (game -0.6)
                 (CAM + 0x24, 0.0),    # BackSlopeAdjust (game -1.8)
                 (CAM + 0x28, 0.0),    # BackSlopeRotationAdjust (game -1.8)
@@ -228,6 +236,51 @@ class SpeedFX:
             self._level_on = on
         except Exception:
             pass
+    def _shake_entries(self):
+        ent = getattr(self, "_shake_ent", None)
+        if ent is not None:
+            return ent
+        ent = {}
+        try:
+            ptr, n = struct.unpack("<Qi", self.pm.read_bytes(self.base + SHAKE_TABLE, 12))
+            if ptr and 0 < n < 512:
+                for i in range(n):
+                    nm = self.pm.read_bytes(ptr + i * 0xC0 + 0x70, 16).split(bytes(1))[0].decode("ascii", "replace")
+                    if nm in SHAKE_STOCK:
+                        ent[nm] = ptr + i * 0xC0 + 0xA0
+        except Exception:
+            ent = {}
+        self._shake_ent = ent
+        return ent
+    def shake_speed(self, dt, frac):
+        """AeroPak: frac = speed / top speed while flying, None when not flying (stock shakes back)."""
+        ent = self._shake_entries()
+        if not ent:
+            return
+        if frac is None:
+            if getattr(self, "_shake_on", False):
+                for nm, a in ent.items():
+                    try:
+                        self.pm.write_float(a, SHAKE_STOCK[nm])
+                    except Exception:
+                        pass
+                self._shake_on, self._shake_k = False, 0.0
+            return
+        f = frac if math.isfinite(frac) else 0.0
+        u = min(1.0, max(0.0, (f - SHAKE_FROM[0]) / (SHAKE_FROM[1] - SHAKE_FROM[0])))
+        tgt = u * u * (3 - 2 * u)
+        k = getattr(self, "_shake_k", 0.0)
+        k += (tgt - k) * (1.0 - math.exp(-max(0.0, dt) / SHAKE_EASE))
+        if getattr(self, "_shake_on", False) and abs(k - getattr(self, "_shake_w", -1.0)) < 0.02 and k not in (0.0, 1.0):
+            self._shake_k = k
+            return
+        k = 0.0 if k < 0.005 else (1.0 if k > 0.995 else k)
+        for nm, a in ent.items():
+            try:
+                self.pm.write_float(a, SHAKE_STOCK[nm] * SHAKE_AT_SPEED[nm] * k)
+            except Exception:
+                pass
+        self._shake_on, self._shake_k, self._shake_w = True, k, k
     def set_effects(self, on):
         self.effects_on = bool(on)
         if not self.effects_on:
@@ -244,6 +297,10 @@ class SpeedFX:
             pass
     def restore(self):
         self.level_cam(False)
+        try:
+            self.shake_speed(0.0, None)
+        except Exception:
+            pass
         if self.ok:
             self.cur = [1.0, 0.0, 0.0]
             self.vel = [0.0, 0.0, 0.0]
@@ -287,6 +344,7 @@ _fx = SpeedFX()
 start, update, restore = _fx.start, _fx.update, _fx.restore
 update_speed = _fx.update_speed
 level_cam = _fx.level_cam
+shake_speed = _fx.shake_speed
 reset_stale = _fx.reset_stale
 punch = _fx.punch
 def set_effects(on):
