@@ -846,8 +846,13 @@ HUD_MARKER_RANGE = 5.0e6  # m: nothing farther (stale or out of the system)
 HUD_MARKER_SIZE_M = 150.0  # m: aim cone size, and how far short of it the pull lets go (was 300)
 HUD_MARKER_EVERY = 0.5
 _hud_cache = [0.0, []]
+# AeroPak: unnamed markers worth pulling to, by cGcMarkerType (the enum matches this build: 0x27 = your orbital
+# construction, 0xB = a ship), with the name they get
+HUD_MARKER_KINDS = {0x0B: "a starship", 0x0C: "a corvette", 0x0D: "a freighter", 0x12: "a damaged frigate",
+                    0x17: "a space signal", 0x18: "the black hole", 0x2F: "a signal"}
 def hud_markers():
-    """AeroPak: [(name, world position)] of the named markers on your HUD, read at most every 0.5 s."""
+    """AeroPak: [(name, world position, slot)] of the named markers on your HUD (and the unnamed ones of the kinds
+    above), read at most every 0.5 s. The slot keeps a pull on the same marker (ships move, names repeat)."""
     now = time.perf_counter()
     if now - _hud_cache[0] < HUD_MARKER_EVERY:
         return _hud_cache[1]
@@ -860,11 +865,13 @@ def hud_markers():
             p = arr + i * HUD_MARKER_SIZE + 0x10
             nm = pm.read_bytes(p + 0x58, 0x40).split(b"\0")[0].decode("utf-8", "replace").strip()
             if not nm:
-                continue
+                nm = HUD_MARKER_KINDS.get(pm.read_bytes(p + 0x291, 1)[0], "")
+                if not nm:
+                    continue
             f = struct.unpack("<8f", pm.read_bytes(p + 0x20, 32))
             w = np.array(f[0:3]) + np.array(f[4:7])
             if np.isfinite(w).all():
-                out.append((nm, w))
+                out.append((nm, w, i))
     except Exception:
         out = []
     _hud_cache[1] = out
@@ -873,13 +880,13 @@ def marker_targets(me):
     out = []
     sf, fr = station(), freighter()
     near_ = [np.asarray(x[0], dtype=float) for x in (sf, fr) if x is not None]
-    for nm, w in hud_markers():
+    for nm, w, slot in hud_markers():
         to = w - me
         d = float(np.linalg.norm(to))
         if d < 1.0 or d > HUD_MARKER_RANGE or any(float(np.linalg.norm(w - o)) < 3000.0 for o in near_):
             continue  # AeroPak: the station / a freighter have their own docking pulls
         stop = w - to / d * HUD_MARKER_SIZE_M
-        out.append(dict(name=nm, kind="marker", aim=w, size=HUD_MARKER_SIZE_M, pts=[stop], axis=None))
+        out.append(dict(name=nm, kind="marker", aim=w, size=HUD_MARKER_SIZE_M, pts=[stop], axis=None, slot=slot))
     return out
 def aeropull_targets(me, near_ok=False):
     """AeroPak: what AeroPull can take you to from here: dicts with name, kind, aim (world point to aim at),
@@ -958,7 +965,7 @@ def approach_bodies(me):
         t_, f_, r_ = APPROACH["anomaly"]
         out.append(("the Space Anomaly", dt_[0] - dt_[1] * (0.5 * (DOCK_MOUTH[0] + DOCK_MOUTH[1])), r_, t_, f_))
     t_, f_, r_ = APPROACH["marker"]
-    for nm, w in hud_markers():  # AeroPak: orbital constructions and the like slow you too
+    for nm, w, _slot in hud_markers():  # AeroPak: orbital constructions and the like slow you too
         if float(np.linalg.norm(w - me)) < HUD_MARKER_RANGE:
             out.append((nm, w, r_, t_, f_))
     return out
@@ -1012,13 +1019,13 @@ AP_ARC = (150.0, 0.2)      # the arc's top: at least this high, or this fraction
 AP_MAX_PLANET = 350.0      # m/s
 def planet_marker_targets(me, up):
     out = []
-    for nm, w in hud_markers():
+    for nm, w, slot in hud_markers():
         d = float(np.linalg.norm(w - me))
         if not AP_PLANET_MIN < d < AP_PLANET_RANGE:
             continue
         stop = w + up * AP_PLANET_HOVER
         mid = (me + stop) * 0.5 + up * max(AP_ARC[0], AP_ARC[1] * d)
-        out.append(dict(name=nm, kind="marker", aim=w, size=60.0, pts=[mid, stop], axis=None, planet=True))
+        out.append(dict(name=nm, kind="marker", aim=w, size=60.0, pts=[mid, stop], axis=None, planet=True, slot=slot))
     return out
 def aeropull_pick(me, look, cone=None, up=None):
     cone0 = AP_CONE if cone is None else cone
@@ -3939,7 +3946,7 @@ def main():
                     me_ap = rd(player + 0x360)
                     tg_ = ap["t"] if ap.get("planet") else next((t for t in aeropull_targets(me_ap, True) if t["kind"] == ap["t"]["kind"]
                                 and (t["kind"] != "planet" or abs(t["size"] - ap["t"]["size"]) < 0.01 * ap["t"]["size"])
-                                and (t["kind"] != "marker" or t["name"] == ap["t"]["name"])),
+                                and (t["kind"] != "marker" or t.get("slot") == ap["t"].get("slot"))),
                                None)
                 except Exception:
                     me_ap, tg_ = None, None
