@@ -497,7 +497,8 @@ def update(st, this):
         st.prov_hidden = False
         for h in getattr(st, "pack_tk", ()):
             act(h, True)
-    burner = want and getattr(st, "burner", False) and not jetpack_style()
+    burner = want and ((getattr(st, "burner", False) and not jetpack_style())
+                       or (COMET_ON and _comet_weight() >= COMET_MIN))  # AeroPak: the comet trail lights them
     if want != st.shown:
         st.want_t = now
     if want:
@@ -516,6 +517,12 @@ def update(st, this):
             for h in getattr(st, "pack_tk", ()):
                 act(h, True)
     st.shown = want
+    try:
+        _comet_trail(st, want, act)
+    except Exception as e_:
+        if "comet" not in st.errors:
+            st.errors.add("comet")
+            log.info(f"comet trail failed {e_!r}")
     _water_jets(st, want)
     _pack_share(st, want)
     _si_update(now)
@@ -715,6 +722,85 @@ def _pack_share(st, want):
             _struct.pack_into("<4d", _PACK, 0, time.perf_counter(), *p_)
     except Exception:
         pass
+# AeroPak: the comet trail. At speed (the flight script's comet weight: from near top speed to full boost, warp
+# always full) the backpack's two jet groups light up, stretch back along their flame axis and splay a little
+# outward into a V. Scales never go below the game's own size (a zero scale corrupted the screen once).
+COMET_ON = True
+COMET_LEN = 4.0      # flame length at full weight: 1 + this
+COMET_WIDTH = 0.25   # and width
+COMET_SPLAY = 0.18   # how far each flame tips outward (fraction of the way to straight out, ~16 deg)
+COMET_MIN = 0.03
+def _comet_weight():
+    if _THR is None:
+        return 0.0
+    try:
+        t_, = _struct.unpack_from("<d", _THR, 0)
+        c_, = _struct.unpack_from("<f", _THR, 28)
+    except Exception:
+        return 0.0
+    if not -0.05 <= time.perf_counter() - t_ < THR_STALE or not math.isfinite(c_):
+        return 0.0
+    return max(0.0, min(1.0, c_))
+def _comet_trail(st, want, act):
+    orig = getattr(st, "comet_orig", None)
+    if orig is None:
+        orig = st.comet_orig = {}
+    w = _comet_weight() if (COMET_ON and want) else 0.0
+    groups = getattr(st, "comet_groups", None)
+    if groups is None or getattr(st, "comet_src", None) is not getattr(st, "pack_nodes", None):
+        st.comet_src = getattr(st, "pack_nodes", None)
+        groups = st.comet_groups = [h for h in (st.comet_src or ()) if node_name(h) == "JetFXGroup"][:2]
+        orig.clear()
+        if groups:
+            log.info(f"comet trail: jet groups {', '.join(f'0x{h:X}' for h in groups)}")
+    if w < COMET_MIN:
+        if orig:
+            for h, o_ in list(orig.items()):
+                if _node_matrix(h):
+                    back = F16(*o_)
+                    _set_local(h, ctypes.addressof(back))
+            orig.clear()
+        return
+    if len(groups) != 2:
+        return
+    import nmspy.data.basic_types as bt_
+    ws = []
+    for h in groups:
+        m_ = bt_.cTkMatrix34()
+        nms().Engine.GetNodeAbsoluteTransMatrix(_tk(h), ctypes.byref(m_))
+        ws.append(m_)
+    keep = getattr(st, "comet_keep", None)
+    if keep is None:
+        keep = st.comet_keep = []
+    keep.clear()
+    for i, h in enumerate(groups):
+        m = _node_matrix(h)
+        if not m:
+            continue
+        if h not in orig:
+            orig[h] = list(F16.from_address(m))
+        w_, o_ = ws[i], ws[i ^ 1]
+        out_, n_ = _norm([w_.pos.x - o_.pos.x, w_.pos.y - o_.pos.y, w_.pos.z - o_.pos.z])
+        Wc = [[w_.right.x, w_.right.y, w_.right.z], [w_.up.x, w_.up.y, w_.up.z], [w_.at.x, w_.at.y, w_.at.z]]
+        Lc, L0 = _m3(list(F16.from_address(m))), _m3(orig[h])
+        Wci, Lci = _m3inv(Wc), _m3inv(Lc)
+        if Wci is None or Lci is None or n_ < 1e-3:
+            continue
+        W0 = _m3mul(_m3mul(L0, Lci), Wc)
+        a, _ = _norm(W0[1])
+        d = _slerp_dir(a, _scale(out_, -1.0), COMET_SPLAY * w)
+        ax, sn = _norm(_cross(a, d))
+        th = math.acos(max(-1.0, min(1.0, _dot(a, d))))
+        W2 = [_rot(r, ax, math.cos(th), math.sin(th)) for r in W0] if sn > 1e-6 else W0
+        L2 = _m3mul(_m3mul(W2, Wci), Lc)
+        ks = (1.0 + COMET_WIDTH * w, 1.0 + COMET_LEN * w, 1.0 + COMET_WIDTH * w)
+        out = list(orig[h])
+        for r in range(3):
+            out[r * 4:r * 4 + 3] = [x * ks[r] for x in L2[r]]
+        if _finite(out):
+            f = F16(*out)
+            keep.append(f)
+            _set_local(h, ctypes.addressof(f))
 WATER_JETS = True
 SURFACE_FLAG = 0x576D
 def _water_jets(st, want):

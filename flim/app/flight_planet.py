@@ -666,11 +666,16 @@ def share(flying, fwd=None, push=None, up=None, burner=False, vel=None, dive=Fal
     except Exception:
         pass
 _THR = mmap.mmap(-1, 64, tagname="IronManFlightThrottle")
-THR_FMT = "<dffffI"
-def throttle_share(flying, throttle, speed, flags):
+THR_FMT = "<dffffIf"  # AeroPak: + the comet trail's weight (0..1), read by limbjets_core
+# AeroPak: the comet trail (backpack jets stretched back into a V) and the camera's extra pull-back follow one
+# speed ramp: from COMET_FROM x top speed up to full boost speed; the warp is always full
+COMET_FROM = 0.85
+COMET_EASE = 0.35
+def throttle_share(flying, throttle, speed, flags, comet=0.0):
     try:
         _THR[0:struct.calcsize(THR_FMT)] = struct.pack(THR_FMT, time.perf_counter(), float(throttle), float(speed),
-                                                        FIRST_Q, PILOT_FLAME, (flags & 0x17F) | (128 if flying else 0))
+                                                        FIRST_Q, PILOT_FLAME, (flags & 0x17F) | (128 if flying else 0),
+                                                        float(comet))
     except Exception:
         pass
 _NAV = mmap.mmap(-1, 128, tagname="IronManFlightNav2")
@@ -1856,6 +1861,7 @@ def main():
     ip_growl = False
     ip_hum_rate_now, ip_pitch_t = 1.0, -9.0
     cruise_spd, cruise_end, cruise_out = 0.0, -CRUISE_COOLDOWN, None
+    comet_w = 0.0  # AeroPak: the comet trail / camera pull-back weight
     warp_lr = 0.0  # AeroPak: warp speed's rate of change in log space (1/s)
     cruise_fx = 0.0
     cruise_h = None
@@ -2313,6 +2319,7 @@ def main():
             speedfx.update(dt, 0.0, 0.0)
             speedfx.level_cam(False)
             speedfx.shake_speed(dt, None)
+            comet_w = 0.0
             water_cam.update(False)
         hud(on, burning or sonic > 0 or cruise, ab_fuel, ab_locked, boom.meter,
             max(sonic, cruise_fx),
@@ -3776,12 +3783,17 @@ def main():
                 continue
             warp_amt_ = cruise_fx * min(1.0, (float(np.linalg.norm(v)) / CRUISE_MAX) ** 0.35) if cruise_fx > 0 else 0.0
             speedfx.level_cam(bool(SET.camera.get("level_camera", True)) and not water)
+            top_c_ = max(1.0, MAX_SPEED * (THRUST_FWD / 18.0 / SPACE_DRAG_THRUST if space else MPS_LEVEL))
+            vn_c_ = float(np.linalg.norm(v))
+            u_c_ = 1.0 if cruise else min(1.0, max(0.0, (vn_c_ - COMET_FROM * top_c_)
+                                                    / max(1.0, top_c_ * max(1.0, AFTERBURNER) - COMET_FROM * top_c_)))
+            comet_w += (u_c_ * u_c_ * (3 - 2 * u_c_) - comet_w) * ease(dt, COMET_EASE)
             top_s_ = max(1.0, MAX_SPEED * (THRUST_FWD / 18.0 / SPACE_DRAG_THRUST if space else MPS_LEVEL))
             speedfx.shake_speed(dt, 1.6 if cruise else float(np.linalg.norm(v)) / top_s_)
             if str(SET.effects.get("style", "minimal")).lower() == "minimal":
                 # AeroPak: the minimal style: only the camera easing back with speed, and a light blur
                 top_ = max(1.0, MAX_SPEED * (THRUST_FWD / 18.0 / SPACE_DRAG_THRUST if space else MPS_LEVEL))
-                speedfx.update_speed(dt, 1.6 if cruise else float(np.linalg.norm(v)) / top_)
+                speedfx.update_speed(dt, 1.6 if cruise else float(np.linalg.norm(v)) / top_, comet_w)
             else:
                 speedfx.update(dt, 1.0 if dive else 0.0, 1.0 if burning else 0.0, sonic_fx, max(cruise_fx * 0.5, warp_amt_))
             vp_ = (0.5, 0.5)
@@ -3879,7 +3891,8 @@ def main():
                 thr_fl_ |= 4
             elif throttle > 0.0:
                 thr_fl_ |= 1
-        throttle_share(on, -1.0 if reversing else throttle, float(np.linalg.norm(v)) if on else 0.0, thr_fl_)
+        throttle_share(on, -1.0 if reversing else throttle, float(np.linalg.norm(v)) if on else 0.0, thr_fl_,
+                       comet_w if on else 0.0)
         time.sleep(0.001)
     if JETPACK_POSE:
         keys.release("SPACE")

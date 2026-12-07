@@ -31,7 +31,8 @@ STRENGTH_MAX = 2.0
 CAP_DIST = 3.2
 CAP_FOV = 60.0
 START_OK_DIST = (0.25, 12.6)
-SPEED_DIST_MAX = 1.45     # AeroPak minimal style: camera distance at top speed (1 = the game's own)
+SPEED_DIST_MAX = 1.6      # AeroPak minimal style: camera distance at top speed (1 = the game's own; was 1.45)
+COMET_PULL = 0.7          # and this much further as the comet trail comes in (boost and warp)
 SPEED_FRAC_CAP = 1.6      # boosting past top speed pulls back a little further, up to here
 SPEED_BLUR_MAX = 0.3      # a light motion blur at top speed (the old effects went to 0.85)
 SPEED_EASE_IN, SPEED_EASE_OUT = 1.2, 1.6
@@ -190,7 +191,7 @@ class SpeedFX:
         if q != self.written:
             self.written = q
             self._write(*q)
-    def update_speed(self, dt, frac):
+    def update_speed(self, dt, frac, comet=0.0):
         """AeroPak, the minimal style: the camera eases back as your speed rises (frac = speed / top speed, up
         to SPEED_FRAC_CAP with boost) and a light motion blur; no view widening, no kicks."""
         if not self.ok:
@@ -198,7 +199,8 @@ class SpeedFX:
         dt = max(0.0, min(0.25, dt))
         f = max(0.0, min(SPEED_FRAC_CAP, frac if math.isfinite(frac) else 0.0)) if self.effects_on else 0.0
         e = f ** 1.3
-        tgt = [min(CAP_DIST, 1.0 + (SPEED_DIST_MAX - 1.0) * e), 0.0,
+        c_ = max(0.0, min(1.0, comet if math.isfinite(comet) else 0.0)) if self.effects_on else 0.0
+        tgt = [min(CAP_DIST, 1.0 + (SPEED_DIST_MAX - 1.0) * e + COMET_PULL * c_), 0.0,
                SPEED_BLUR_MAX * min(1.0, f) if blur_on else 0.0]
         for i in range(3):
             self._damp(self.cur, self.vel, i, tgt[i], SPEED_EASE_IN if tgt[i] > self.cur[i] else SPEED_EASE_OUT, dt)
