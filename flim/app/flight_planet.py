@@ -2408,7 +2408,7 @@ def main():
                 pass
         try:
             _ARMS[:struct.calcsize(_ARMS_FMT)] = struct.pack(_ARMS_FMT, time.perf_counter(), arsenal.state.weapon or 0,
-                                                              1 if arsenal.state.on else 0, *(0.0,) * 6)
+                                                              (1 if arsenal.state.on else 0) | (2 if on else 0), *(0.0,) * 6)  # AeroPak: 2 = flying (AeroPull hand)
         except Exception:
             pass
         _HUD_BOOT[:] = [startup.state, startup.progress,

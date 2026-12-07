@@ -3515,6 +3515,7 @@ except Exception:
     _ARMS = None
 ARMS_FMT = "<dQI6f"
 ARMS_ON = 1
+ARMS_FLY = 2  # AeroPak: flying: the multitool gives way to the AeroPull hand (hidden, hand poses fire)
 WEAPON_SEL = 0xF74
 FIRE_POSES = {0: "repulsor", 1: "twin", 2: "wristcannon", 3: "wristlaser", 4: "charged", 5: "unibeam",
               16: "rockets", 15: "repulsor", 11: "repulsor"}
@@ -3953,11 +3954,12 @@ def _fit_feet(st):
     st.feet_fit2 = (root, done)
 def _fire_poses(st):
     w_obj, fl = _arms_state()
-    on = bool(fl & ARMS_ON) and w_obj
+    on = bool(fl & (ARMS_ON | ARMS_FLY)) and w_obj
     act = nms().Engine.SetNodeActivation
-    tool = _tool_model(st) if (on or getattr(st, "tool_hidden", False)) else None
+    hide = bool(on or fl & ARMS_FLY)
+    tool = _tool_model(st) if (hide or getattr(st, "tool_hidden", False)) else None
     if tool:
-        if on:
+        if hide:
             act(_tk(tool), False)
             st.tool_hidden = True
         elif getattr(st, "tool_hidden", False):
