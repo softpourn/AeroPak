@@ -33,6 +33,23 @@ print(time.strftime("NMS.py start %Y-%m-%d %H:%M:%S"))
 import questionary
 for name in ("confirm", "text", "path", "select", "checkbox"):
     setattr(questionary, name, lambda *a, **k: None)
+import psutil
+# AeroPak: NMS.py waits for the game under the first steam.exe it finds. Leftover steam.exe stubs (from
+# steam:// links that never closed) can come first, and then the game is never found and the mod never
+# loads. Put the real Steam client first: the steam.exe running steamwebhelper, else the oldest.
+_orig_iter = psutil.process_iter
+def _steam_first(*a, **k):
+    ps = list(_orig_iter(*a, **k))
+    def key(p):
+        try:
+            if p.name().lower() != "steam.exe":
+                return (2, 0.0)
+            real = any(c.name().lower() == "steamwebhelper.exe" for c in p.children())
+            return (0 if real else 1, p.create_time())
+        except Exception:
+            return (3, 0.0)
+    return sorted(ps, key=key)
+psutil.process_iter = _steam_first
 import nmspy
 from pymhf import run_module
 from pymhf.utils.parse_toml import read_pymhf_settings

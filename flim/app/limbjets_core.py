@@ -2972,6 +2972,8 @@ def pose(st, comp, flying):
         hs = math.sqrt(_dot(hz, hz))
         sp_all = math.sqrt(_dot(vel, vel))
         st.rigid_sp = sp_all if flying else 0.0  # AeroPak: the rigid pose at speed reads this
+        st.head_rise = _dot(vel, up) if flying else 0.0  # AeroPak: the level head reads this (m/s up)
+        st.head_hs = hs if flying else 0.0
         g = min(1.0, max(0.0, (sp_all - GLIDE_SPEED[0]) / (GLIDE_SPEED[1] - GLIDE_SPEED[0])))
         k = (1.0 if keys_held else (0.0 if sup is not None else g * g * (3 - 2 * g))) if flying else 0.0
         k *= 1.0 - st.flare
@@ -3825,6 +3827,12 @@ def _fire_poses(st):
         finally:
             st.sock_last = None
     eq = _quarter_arms(st, dt)
+    try:
+        _level_head(st, dt)
+    except Exception as e_:
+        if "head" not in st.errors:
+            st.errors.add("head")
+            log.info(f"level head failed {e_!r}")
     if wv <= 0.0 or not getattr(st, "fp_kind", None):
         st.fp_e, st.fp_arms, st.fp_wr = 0.0, (), {}
         if eq > 0.0:
@@ -3949,6 +3957,57 @@ def _rigid_arms(st, dt):
     _cape_dump(st)
     if CAPE_TIGHT_ON:
         _tight_cape(st, down, e)
+HEAD_TOP = "player01_head_TopSHJnt"
+HEAD_RISE = (3.0, 8.0)     # AeroPak: m/s upward where the head starts to look up, and fully follows the game
+HEAD_HOVER_HS = (6.0, 20.0)  # m/s across where the level head hands back to the flight pose
+HEAD_EASE = 0.3
+def _level_head(st, dt):
+    """AeroPak: hovering upright, the head looks straight ahead along the body instead of up at the camera;
+    it looks up again only while you climb."""
+    flying = getattr(st, "want", False) or _flag.get("want")
+    rise, hs_ = getattr(st, "head_rise", 0.0), getattr(st, "head_hs", 0.0)
+    a_ = min(1.0, max(0.0, (rise - HEAD_RISE[0]) / (HEAD_RISE[1] - HEAD_RISE[0])))
+    b_ = min(1.0, max(0.0, (hs_ - HEAD_HOVER_HS[0]) / (HEAD_HOVER_HS[1] - HEAD_HOVER_HS[0])))
+    tgt = (1.0 - a_) * (1.0 - b_) if flying and jetpack_style() is not False else 0.0
+    w = getattr(st, "head_w", 0.0)
+    w += (tgt - w) * (1.0 - math.exp(-dt / HEAD_EASE))
+    st.head_w = w = 0.0 if (tgt == 0.0 and w < 0.01) else w
+    if w <= 0.0:
+        return
+    hh = getattr(st, "head_h", None)
+    if not hh or not all(_node_matrix(h_) for h_ in hh):
+        f_, _ = find_by_walk(player_root(getattr(st, "component", None)), [HEAD_TOP])
+        top = f_.get(HEAD_TOP)
+        head = _node_parent(top) if top else None
+        neck = _node_parent(head) if head else None
+        if not (top and head and neck):
+            st.head_h = None
+            if "head_missing" not in st.errors:
+                st.errors.add("head_missing")
+                log.info("level head: head joints not found")
+            return
+        hh = st.head_h = (neck, head, top)
+        log.info(f"level head: {node_name(neck)} > {node_name(head)} > {node_name(top)}")
+    ch = _chest(st)
+    hips = getattr(st, "hip_h", None)
+    if not ch or not hips or not all(_node_matrix(h_) for h_ in hips):
+        f_, _ = find_by_walk(player_root(getattr(st, "component", None)), list(HIP_JOINTS))
+        hips = st.hip_h = [f_.get(n) for n in HIP_JOINTS] if all(f_.get(n) for n in HIP_JOINTS) else None
+        if not ch or not hips:
+            return
+    C = _abs_pos(ch)
+    spine_up, n_ = _norm(_add(C, _scale(_add(_abs_pos(hips[0]), _abs_pos(hips[1])), -0.5)))
+    if n_ < 1e-3:
+        return
+    e = w * w * (3 - 2 * w)
+    neck, head, top = hh
+    par = _node_parent(neck)
+    PW = _abs_full(par) if par else None
+    if PW is None:
+        return
+    Wn = _point_joint(st, neck, PW, head, spine_up, e * 0.6)
+    if Wn is not None:
+        _point_joint(st, head, Wn, top, spine_up, e)
 CAPE_CHAINS = tuple(tuple(f"cape_{c}0_{i}_jnt" for i in range(6)) for c in ("L", "C", "R"))
 CAPE_TIGHT_ON = False  # AeroPak: off: it fought the game's cape physics and glitched in flight
 CAPE_TIGHT = 0.8   # at top speed the cape lies this far toward flat along your back (1 = no flutter at all)
