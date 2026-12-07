@@ -200,11 +200,11 @@ class Pad:
 PAD_NAMES = set(BUTTONS) | {"LT", "RT"}
 PAD_DEFAULTS = dict(
     enabled="yes",
-    fly_toggle="B",    # AeroPak: double-tap Circle to stop flying (hover with the jetpack + hold R2 starts)
-    fly_hold="RT",     # AeroPak: while hovering on the jetpack, hold this to start flying
+    fly_toggle="none", # AeroPak: no double-tap: hold Square to take off and land
+    fly_hold="X",      # AeroPak: hold Square to take off / land
     aeropull="A",      # AeroPak: Cross = AeroPull (beacon, then pull) on a noncombatant, the blaster otherwise
-    climb="Y",         # AeroPak: Triangle up, Square down
-    descend="X",
+    climb="Y",         # AeroPak: Triangle up, Circle down
+    descend="B",
     roll_left="LB",
     roll_right="RB",
     afterburner="LS",  # AeroPak: hold L3 to boost
@@ -229,7 +229,7 @@ PAD_DEFAULTS = dict(
 )
 PULSE = 0.06
 FLIGHT_ONLY = ("climb", "descend", "roll_left", "roll_right", "afterburner", "faster", "slower",
-               "sonic_boom", "hard_brake", "quit", "throttle_up", "throttle_down", "aeropull", "fly_toggle")
+               "sonic_boom", "hard_brake", "quit", "throttle_up", "throttle_down", "aeropull", "fly_hold")
 RETIRED_PAD = ("shoulder_swap", "barrel_left", "barrel_right")
 FLICK_WINDOW = 0.4
 TRIGGER_BITS = dict(LT=0x10000, RT=0x20000)

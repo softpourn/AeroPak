@@ -463,7 +463,21 @@ def aeropull_btn():
     if bool(_gaks(0x01) & 0x8000):
         return True
     return PAD.enabled and PAD.active and PAD._val(PAD.cfg.get("aeropull") or ()) > 0.5
-FLY_HOLD_TIME = 0.35  # AeroPak: s of R2 held while hovering on the jetpack before flight starts
+LT_BRAKE = 2.2        # AeroPak: 1/s, L2 fully pressed: speed falls to a third each half second
+LAND_NEAR = 300.0         # AeroPak: m above the planet's sea level: closer than this, holding Square lands gracefully
+LAND_NEAR_SPACE = 25000.0  # m: in space this near a planet, holding Square brings you down onto it
+LAND_DESCENT = (5.0, 45.0)  # m/s down: slowest near the ground, fastest high up (altitude / 2.5 between)
+LAND_SIDE_TC = 0.6         # s: sideways drift dies away while landing
+def planet_alt():
+    """AeroPak: metres above the nearest planet's sea-level sphere, or None."""
+    try:
+        ob = obstacles()
+        if ob is None or not ob[1]:
+            return None
+        return min(float(np.linalg.norm(c)) - float(r) for c, r in ob[1])
+    except Exception:
+        return None
+FLY_HOLD_TIME = 0.5   # AeroPak: s Square is held to take off / land
 FLY_HOLD_BURN = 0.35  # s since the jetpack last burned that still counts as hovering
 pm = pymem.Pymem("NMS.exe")
 def rd(addr):
@@ -719,8 +733,9 @@ def obstacles():
 AP_ON = True
 AP_HOLD = 0.25         # s of multitool fire held on a target before the pull takes you
 AP_GUARD = True        # in flight, the multitool can't shoot what AeroPull is aimed at (planets, stations, freighters)
+AP_PRESS_CONE = 25.0   # deg: what a Cross press still catches
 AP_SIGHT_EVERY = 0.1   # s between checks for a pull target in your sights
-AP_CONE = 8.0          # deg off your view to pick a target (a planet's whole disc counts)
+AP_CONE = 15.0         # deg off your view to pick a target (a planet's whole disc counts)
 AP_TAU = 0.72          # s: pull speed = distance left / this (halves every 0.5 s near the end)
 AP_MAX = 66000.0       # m/s: the pulse drive's top speed
 AP_W_UP = 2.0          # 1/s: the speed swells up smoothly (log-space spring, like the warp)
@@ -773,6 +788,57 @@ def aeropull_targets(me):
         out.append(dict(name="the Space Anomaly", kind="anomaly", aim=mouth, size=400.0,
                         pts=[te_ - ax_ * (DOCK_MOUTH[1] + AP_LINEUP), mouth], axis=ax_))
     return out
+# AeroPak: approach slowdown, like a starship. Heading at a body or an orbital construction, your speed is held to
+# (distance to its surface) / APPROACH_T, never below that body's floor: you ease in, slowing exponentially, and a
+# warp drops out on its own. kind: (seconds to arrive, floor m/s, surface radius m or None = the body's own)
+APPROACH_ON = True
+APPROACH = {"planet": (6.0, 450.0, None), "station": (4.0, 60.0, 260.0), "freighter": (4.0, 45.0, 0.0),
+            "freighter_hull": (4.0, 120.0, 650.0), "anomaly": (4.0, 70.0, 0.0)}
+APPROACH_CONE = math.cos(math.radians(70.0))  # only what is within 70 deg of where you're going slows you
+APPROACH_EVERY = 0.1
+def approach_bodies(me):
+    """AeroPak: (name, world centre, surface radius, seconds, floor) for everything that slows you on approach."""
+    out = []
+    ob = obstacles()
+    if ob is not None:
+        t_, f_, _ = APPROACH["planet"]
+        for c, r in ob[1]:
+            out.append(("planet", me + c, float(r), t_, f_))
+    sf = station()
+    if sf is not None:
+        t_, f_, r_ = APPROACH["station"]
+        out.append(("the space station", np.asarray(sf[0], dtype=float), r_, t_, f_))
+    fr = freighter()
+    if fr is not None:
+        O_, R_, dz_, dy_, xs_ = fr
+        t_, f_, r_ = APPROACH["freighter_hull"]
+        out.append(("the freighter", np.asarray(O_, dtype=float), r_, t_, f_))
+        t_, f_, r_ = APPROACH["freighter"]
+        for x_ in xs_ or ():
+            out.append(("the freighter's hangar", O_ + R_.T @ np.array([x_, dy_, dz_ + FR_WALL]), r_, t_, f_))
+    dt_ = dock_tunnel()
+    if dt_ is not None:
+        t_, f_, r_ = APPROACH["anomaly"]
+        out.append(("the Space Anomaly", dt_[0] - dt_[1] * (0.5 * (DOCK_MOUTH[0] + DOCK_MOUTH[1])), r_, t_, f_))
+    return out
+def approach_cap(me, v, bodies):
+    """AeroPak: (speed cap, name) from the bodies ahead, or (None, None)."""
+    sp = float(np.linalg.norm(v))
+    if sp < 1.0:
+        return None, None
+    d_ = v / sp
+    best = (None, None)
+    for name, c, r, t_, f_ in bodies:
+        to = c - me
+        dc = float(np.linalg.norm(to))
+        if dc < 1e-3:
+            continue
+        if float(to @ d_) / dc < APPROACH_CONE:
+            continue
+        cap = max(f_, (dc - r) / t_)
+        if best[0] is None or cap < best[0]:
+            best = (cap, name)
+    return best
 _ap_guard = {}  # AeroPak: clip slot -> rounds, held at 0 while AeroPull has a target in your sights
 def aeropull_guard(on):
     """AeroPak: the multitool is AeroPull while you fly. Aimed at a noncombatant (a pull target) its
@@ -796,7 +862,8 @@ def aeropull_guard(on):
         except Exception:
             pass
         del _ap_guard[slot]
-def aeropull_pick(me, look):
+def aeropull_pick(me, look, cone=None):
+    cone0 = AP_CONE if cone is None else cone
     best = None
     for t in aeropull_targets(me):
         d = t["aim"] - me
@@ -804,7 +871,7 @@ def aeropull_pick(me, look):
         if n < 1.0:
             continue
         ang = math.degrees(math.acos(max(-1.0, min(1.0, float(look @ d) / n))))
-        cone = max(AP_CONE, math.degrees(math.atan2(t["size"], n)))
+        cone = max(cone0, math.degrees(math.atan2(t["size"], n)))
         if ang <= cone and (best is None or ang < best[0]):
             best = (ang, t)
     return best[1] if best else None
@@ -1971,6 +2038,8 @@ def main():
     comet_w = 0.0  # AeroPak: the comet trail / camera pull-back weight
     speed_frac = 0.0  # AeroPak: speed / top speed (the hands' stardust reads it)
     ap_sight, ap_sight_t, ap_seen, ap_told = None, 0.0, None, False  # AeroPak: pull target in your sights
+    appr_t, appr_bodies, appr_say = 0.0, [], None  # AeroPak: approach slowdown
+    fly_hold_lock, landing = False, False  # AeroPak: Square held: take-off / landing
     fly_hold_t, ap_beacon, ap_btn_was = None, None, False  # AeroPak: R2 hold start, placed beacon, Cross last loop
     ap, ap_hold_t, ap_say = None, None, 0.0  # AeroPak: AeroPull state, when fire went down, next countdown line
     warp_lr = 0.0  # AeroPak: warp speed's rate of change in log space (1/s)
@@ -2585,15 +2654,27 @@ def main():
         pad_tap = PAD.take_tap()
         if pad_tap and not tapped and dock is None and on:  # AeroPak: double-tap Circle only stops flying
             taps.tap_gap, tapped = pad_tap, True
-        # AeroPak: hovering on the jetpack, hold R2 to start flying
+        # AeroPak: hold Square to take off, hold it again to land / stop flying
         fh_ = PAD.cfg.get("fly_hold") or ()
-        if (not on and fg and dock is None and PAD.enabled and PAD.active and fh_ and PAD._val(fh_) > 0.5
-                and PAD._val(("B",)) > 0.5):  # AeroPak: hold Circle + R2 together to start flying (anywhere)
-            fly_hold_t = fly_hold_t if fly_hold_t is not None else now
-            if now - fly_hold_t >= FLY_HOLD_TIME and not tapped:
-                f8, fly_hold_t = True, None  # starts like F8 (gravity from the game, not from a double-tap)
+        if fg and dock is None and PAD.enabled and PAD.active and fh_ and PAD._val(fh_) > 0.5:
+            if not fly_hold_lock:
+                fly_hold_t = fly_hold_t if fly_hold_t is not None else now
+                if now - fly_hold_t >= FLY_HOLD_TIME and not tapped and not f8:
+                    fly_hold_t, fly_hold_lock = None, True
+                    alt_ = planet_alt()
+                    if not on or landing:
+                        f8 = True  # take off (or, held again while landing, drop now)
+                        landing = False
+                    elif not space and alt_ is not None and alt_ < LAND_NEAR:
+                        landing = True
+                        status("landing", "speed_down")
+                    elif space and alt_ is not None and alt_ < LAND_NEAR_SPACE:
+                        landing = True
+                        status("landing on the planet below", "speed_down")
+                    else:
+                        f8 = True  # high up: drop out of the sky
         else:
-            fly_hold_t = None
+            fly_hold_t, fly_hold_lock = None, False
         if f8 or tapped:
             if not on and refinder.cands and not addresses_ok():
                 m_ = refinder.match()
@@ -3133,6 +3214,14 @@ def main():
             fw, st, cl = PAD.axes(fw, st, cl, kb_("W", "S"), kb_("D", "A"),
                                   kb_(CLIMB, DESCEND))
             fin_ = fw
+            # AeroPak: L2 is a brake to a stop, never reverse (pull the stick back or turn around for that)
+            lt_ = (PAD._val(PAD.cfg.get("throttle_down") or ()) if (PAD.enabled and PAD.active and on
+                                                                     and not kb_("W", "S")) else 0.0)
+            if lt_ > 0.05:
+                fw = max(fw, 0.0) if PAD._val(PAD.cfg.get("throttle_up") or ()) > 0.05 else (0.0 if fw < 0 else fw)
+                v = v * math.exp(-LT_BRAKE * lt_ * dt)
+                if float(np.linalg.norm(v)) < 1.5:
+                    v = np.zeros(3)
             env_ = "space" if space else ("water" if water else "planet")
             if apply_profile(env_) and env_ != prof_env:
                 if prof_env is not None:
@@ -3566,7 +3655,16 @@ def main():
                         ap_sight = None
                     if ap_sight is not None and (ap_seen is None or ap_seen != ap_sight["name"]):
                         print(f"AeroPull: {ap_sight['name']} in your sights (Cross: place a beacon)", flush=True)
+                        try:
+                            PAD.buzz(0.15, 0.0, 0.08, now)  # AeroPak: a light tick: something to pull is in your sights
+                        except Exception:
+                            pass
                     ap_seen = ap_sight["name"] if ap_sight is not None else None
+                if press_ and ap is None and ap_sight is None:
+                    try:  # AeroPak: a fresh, more forgiving look at the moment you press
+                        ap_sight = aeropull_pick(rd(player + 0x360), fwd, AP_PRESS_CONE)
+                    except Exception:
+                        ap_sight = None
                 if press_ and ap is not None:
                     status("AeroPull let go")
                     ap, BLAST[0] = None, False
@@ -3952,6 +4050,57 @@ def main():
                         status("inside the Space Anomaly: the pull lets you go", "ready")
                 if pull is not None and pd_ is not None:
                     pull["dir"] = pd_
+            # AeroPak: a graceful landing (Square held near the ground or a planet)
+            if landing and on:
+                if fw > 0.05 or cl > 0:
+                    landing = False
+                    status("landing called off")
+                elif space:
+                    if ap is None and player:
+                        try:
+                            me_l = rd(player + 0x360)
+                            pl_ = [t for t in aeropull_targets(me_l) if t["kind"] == "planet"]
+                            tg_ = min(pl_, key=lambda t: float(np.linalg.norm(t["aim"] - me_l)) - t["size"]) if pl_ else None
+                        except Exception:
+                            tg_ = None
+                        if tg_ is None:
+                            landing = False
+                        else:
+                            cruise, cruise_lvl, ip_auto = False, 0.0, None
+                            ap = dict(t=tg_, i=0, spd=max(float(np.linalg.norm(v)), CRUISE_MIN), lr=0.0, t0=now)
+                            ap_say = now
+                else:
+                    alt_ = planet_alt()
+                    want_ = -max(LAND_DESCENT[0], min(LAND_DESCENT[1], (alt_ if alt_ is not None else 30.0) / 2.5))
+                    vu_ = float(np.dot(v, up))
+                    vh_ = (v - up * vu_) * math.exp(-dt / LAND_SIDE_TC)
+                    vu_ += (want_ - vu_) * ease(dt, 0.4)
+                    v = vh_ + up * vu_
+            elif landing:
+                landing = False
+            if APPROACH_ON and space and player and pull is None and ap is None:
+                if now >= appr_t:
+                    appr_t = now + APPROACH_EVERY
+                    try:
+                        appr_me = rd(player + 0x360)
+                        appr_bodies = approach_bodies(appr_me)
+                    except Exception:
+                        appr_bodies = []
+                try:
+                    cap_, cname_ = approach_cap(rd(player + 0x360), v, appr_bodies)
+                except Exception:
+                    cap_, cname_ = None, None
+                sp_ = float(np.linalg.norm(v))
+                if cap_ is not None and sp_ > cap_:
+                    v = v * (cap_ / sp_)
+                    if cruise and cap_ < CRUISE_OUT_SPEED * 2.0:
+                        cruise, cruise_lvl, ip_auto = False, 0.0, None
+                        status(f"approaching {cname_}: the warp drops out", "speed_down")
+                    if appr_say != cname_:
+                        appr_say = cname_
+                        print(f"approach: slowing for {cname_}", flush=True)
+                elif cap_ is None or sp_ < cap_ * 0.7:
+                    appr_say = None
             if not (water and not space and water_speed.lifted):
                 wr(v)
             if verify is not None and water:

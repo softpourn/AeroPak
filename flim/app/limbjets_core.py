@@ -3317,7 +3317,7 @@ def pose(st, comp, flying):
                          f"view {getattr(st, 'view_elev', 0.0):5.1f} nose {getattr(st, 'nose_b', 0.0):5.2f} flags {fl_} "
                          f"dive {getattr(st, 'dive', 0.0):.2f} flare {getattr(st, 'flare', 0.0):.2f} "
                          f"q {getattr(st, 'q_w', 0.0):.2f} trim {getattr(st, 'sp_trim', 0.0):5.1f} "
-                         f"line {getattr(st, 'sp_line', 0.0):5.1f} loc {getattr(st, 'lean_loc', [0, 0])[0]:5.1f} "
+                         f"line {getattr(st, 'sp_line', 0.0):5.1f} loc {(getattr(st, 'lean_loc', None) or [0, 0])[0]:5.1f} "
                          f"extra {getattr(st, 'sp_extra', 0.0):5.1f}")
         st.flip = kf > 0 and P >= (NOSE_UNFLIP_P if getattr(st, "flip", False) else NOSE_FLIP_P)
         if getattr(st, "in_water", False):
@@ -3327,12 +3327,24 @@ def pose(st, comp, flying):
             if not (kf or ks or kv):
                 P = IDLE_PITCH * (1.0 - getattr(st, "arms", 0.0))
             st.flip = False
+            # AeroPak: in space the lean glides: throttle / brake changes can't whip the body (the teeter)
+            ps_ = getattr(st, "space_p", None)
+            if ps_ is None or not flying:
+                ps_ = P
+            k_ = 1.0 - math.exp(-dt / SPACE_P_TC)
+            dp_ = (P - ps_) * k_
+            lim_ = SPACE_P_RATE * dt
+            st.space_p = P = ps_ + max(-lim_, min(lim_, dp_))
+        else:
+            st.space_p = None
         st.anim_lean = anim
         tf = P - anim
         if sup is not None:
             st.sp_x_t = time.perf_counter()
         wx_ = 1.0 if sup is not None else max(0.0, 1.0 - (time.perf_counter() - getattr(st, "sp_x_t", -99.0)) / SPACE_EXTRA_FADE)
-        ext_ = _space_torso_extra(st, dt) if flying else 0.0
+        ext_raw_ = _space_torso_extra(st, dt) if flying else 0.0
+        ex0_ = getattr(st, "ext_s", ext_raw_)
+        st.ext_s = ext_ = ex0_ + (ext_raw_ - ex0_) * (1.0 - math.exp(-dt / SPACE_EXTRA_TC))  # AeroPak: no jitter
         tf = max(tf, -COUNTER_MAX * a + min(P, 0.0) * (1 - a))
         tf = min(tf, PITCH_MAX - anim)
         if SPACE_ROOT_CORR and wx_ > 0.0:
@@ -3716,9 +3728,34 @@ def _solve_arm(st, hs, tgt, w):
         n_t2 = _scale(_norm(_cross(f_t2, _norm(_vrow(_add(ti, _scale(tp, -1.0)), Ww2))[0]))[0], sg)
         return Ww2, f_t2, n_t2
     return None
+TOOL_SHRINK = 0.001  # AeroPak: flying, the multitool's whole scene is scaled down to this (switching parts off didn't hide it)
+def _tool_shrink(st, hide):
+    sc_ = getattr(st, "tool_scene", None)
+    if not sc_:
+        return
+    m = _node_matrix(sc_)
+    if not m:
+        return
+    cur = list(F16.from_address(m))
+    orig = getattr(st, "tool_scene_orig", None)
+    if hide:
+        if orig is None:
+            if abs(cur[0]) < 0.01 and abs(cur[5]) < 0.01:
+                return  # already shrunk by us before a reload: wait for the game to restore it
+            st.tool_scene_orig = orig = cur
+        out = list(orig)
+        for i in (0, 1, 2, 4, 5, 6, 8, 9, 10):
+            out[i] = orig[i] * TOOL_SHRINK
+        if any(abs(cur[i] - out[i]) > 1e-6 for i in (0, 5, 10)):
+            o_ = F16(*out)
+            _set_local(sc_, ctypes.addressof(o_))
+    elif orig is not None:
+        o_ = F16(*orig)
+        _set_local(sc_, ctypes.addressof(o_))
+        st.tool_scene_orig = None
 def _tool_model(st):
     h = getattr(st, "tool_h", None)
-    if h and _node_matrix(h) and getattr(st, "tool_tree_logged", False) and getattr(st, "tool_extra", None):
+    if h and _node_matrix(h) and getattr(st, "tool_tree_logged", False) and getattr(st, "tool_scene", None):
         return h
     st.tool_h = None
     try:
@@ -3750,6 +3787,7 @@ def _tool_model(st):
                         log.info(f"multitool scene unreadable {e_!r}")
                 found_ = None
                 st.tool_extra = []
+                st.tool_scene = c
                 for c2 in children(c):
                     n2 = nms_.Engine.GetNodeName(_tk(c2))
                     n2 = n2.decode(errors="replace") if isinstance(n2, bytes) else str(n2)
@@ -3989,6 +4027,7 @@ def _fire_poses(st):
             for h_ in hs_:
                 act(_tk(h_), True)
             st.tool_hidden = False
+    _tool_shrink(st, hide)
     now = time.perf_counter()
     dt = min(0.1, now - getattr(st, "fp_t", now))
     st.fp_t = now
@@ -4330,7 +4369,10 @@ def _point_joint(st, j, PW, child, tdir, w):
     _set_local(j, ctypes.addressof(out))
     last[j] = list(out)
     return W2
-LEAN_DIAG = False  # AeroPak: log the lean's parts (temporary, to find the teeter)
+SPACE_EXTRA_TC = 0.25  # AeroPak: s, smoothing of the stock animation's extra bend correction
+SPACE_P_TC = 0.7     # AeroPak: s, the space lean's glide toward its target
+SPACE_P_RATE = 35.0  # deg/s at most
+LEAN_DIAG = True  # AeroPak: log the lean's parts (temporary, to find the teeter)
 BRAKE_PITCH_MAX = 72.0  # AeroPak: the most you lean forward while braking (90 = flat; above = head down)
 TURN_ARM_ACC = 25.0     # sideways acceleration (m/s^2) at which the inside arm is fully out in a turn
 TURN_ARM_OUT = 0.55
