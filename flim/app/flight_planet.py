@@ -751,7 +751,7 @@ AP_W_UP = 2.0          # 1/s: the speed swells up smoothly (log-space spring, li
 AP_TURN = math.radians(30.0)  # rad/s it curves you toward the target (the ship's tag drag: 15-25)
 AP_PLANET_ALT = 3000.0  # m above the surface where a planet's pull lets go
 AP_LINEUP = 1500.0     # m out along an entrance's axis: the line-up point before the last stretch
-AP_END = {"planet": 600.0, "station": 140.0, "freighter": 90.0, "anomaly": 140.0}  # m/s when it lets go
+AP_END = {"planet": 600.0, "station": 25.0, "freighter": 12.0, "anomaly": 25.0}  # AeroPak: orbitals = a landing: ease in slow, like a ship pulled into a hangar  # m/s when it lets go
 _AEROPULL = mmap.mmap(-1, 64, tagname="IronManFlightAeroPull")
 def aeropull_share(d=None, w=0.0):
     try:
@@ -801,7 +801,7 @@ def aeropull_targets(me, near_ok=False):
 # (distance to its surface) / APPROACH_T, never below that body's floor: you ease in, slowing exponentially, and a
 # warp drops out on its own. kind: (seconds to arrive, floor m/s, surface radius m or None = the body's own)
 APPROACH_ON = True
-APPROACH = {"planet": (6.0, 450.0, None), "station": (4.0, 60.0, 260.0), "freighter": (4.0, 45.0, 0.0),
+APPROACH = {"planet": (8.0, 450.0, None), "station": (4.0, 60.0, 260.0), "freighter": (4.0, 45.0, 0.0),
             "freighter_hull": (4.0, 120.0, 650.0), "anomaly": (4.0, 70.0, 0.0)}
 APPROACH_CONE = math.cos(math.radians(70.0))  # only what is within 70 deg of where you're going slows you
 APPROACH_EVERY = 0.1
