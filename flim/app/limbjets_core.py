@@ -3959,6 +3959,10 @@ def _fire_poses(st):
     act = nms().Engine.SetNodeActivation
     hide = bool(on or fl & ARMS_FLY)
     tool = _tool_model(st) if (hide or getattr(st, "tool_hidden", False)) else None
+    if hide != getattr(st, "tool_diag", None):
+        st.tool_diag = hide
+        log.info(f"multitool: {'hide' if hide else 'show'} (flags {fl}, weapon {'yes' if w_obj else 'no'}, "
+                 f"model {'found' if tool else 'NOT found'})")
     if tool:
         if hide:
             act(_tk(tool), False)
@@ -4305,7 +4309,7 @@ def _point_joint(st, j, PW, child, tdir, w):
     _set_local(j, ctypes.addressof(out))
     last[j] = list(out)
     return W2
-LEAN_DIAG = True  # AeroPak: log the lean's parts (temporary, to find the teeter)
+LEAN_DIAG = False  # AeroPak: log the lean's parts (temporary, to find the teeter)
 BRAKE_PITCH_MAX = 72.0  # AeroPak: the most you lean forward while braking (90 = flat; above = head down)
 TURN_ARM_ACC = 25.0     # sideways acceleration (m/s^2) at which the inside arm is fully out in a turn
 TURN_ARM_OUT = 0.55

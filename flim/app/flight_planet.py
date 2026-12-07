@@ -2588,7 +2588,7 @@ def main():
         # AeroPak: hovering on the jetpack, hold R2 to start flying
         fh_ = PAD.cfg.get("fly_hold") or ()
         if (not on and fg and dock is None and PAD.enabled and PAD.active and fh_ and PAD._val(fh_) > 0.5
-                and 0.0 < now - jet_signals()[0] < FLY_HOLD_BURN):
+                and (0.0 < now - jet_signals()[0] < FLY_HOLD_BURN or charstate.in_space(states))):  # space: no hover needed
             fly_hold_t = fly_hold_t if fly_hold_t is not None else now
             if now - fly_hold_t >= FLY_HOLD_TIME and not tapped:
                 f8, fly_hold_t = True, None  # starts like F8 (gravity from the game, not from a double-tap)
