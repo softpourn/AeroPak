@@ -12,6 +12,10 @@ CAM = G + 0x1250
 BACK_MIN, BACK_MAX = CAM + 0x20, CAM + 0x1C
 FOV = G + 0x5090
 SHIPPED = {BACK_MIN: 4.0, BACK_MAX: 7.2, FOV: 70.0}
+# AeroPak: the space (zero-g) camera's own block, same layout: without it the speed pull-back did nothing in space
+SPACE_CAM = G + 0x2CE0
+S_BACK_MIN, S_BACK_MAX = SPACE_CAM + 0x20, SPACE_CAM + 0x1C
+SPACE_SHIPPED = {S_BACK_MIN: 4.0, S_BACK_MAX: 5.4}
 GFX_FOV_BLOCK = O.layout("speedfx.GFX_FOV_BLOCK", 0xAC)  # cTkGraphicsSettings.FoVInShip
 GFX_BLUR = O.layout("speedfx.GFX_BLUR", 0xC8)  # cTkGraphicsSettings.MotionBlurStrength
 try:
@@ -44,11 +48,14 @@ LEVEL_CAM = True
 # AeroPak: the game's camera shakes (GcCameraGlobals.CameraShakeTable, 0xC0 per entry, Name at 0x70,
 # StrengthScale at 0xA0). While flying: none at a hover; the jetpack / atmosphere / speed shakes come in only at
 # high speed, as a speed cue. Rocket boots' big shake stays off in flight. Stock scales put back when not flying.
-SHAKE_ON = False  # AeroPak: off: a black, pixelated hole showed on screen while these were written (2026-12-06)
+# The black, pixelated hole (2026-12-06) came from writing 0: now only the jetpack's shake is touched, and never
+# below SHAKE_FLOOR x stock (barely there at a hover), back to the game's own at speed. The rest stay stock.
+SHAKE_ON = True
 SHAKE_TABLE = G + 0x4A00
-SHAKE_STOCK = {"JETPACK": 1.0, "ATMOSPHERESHAKE": 1.0, "SPEEDSHAKE": 1.0, "ROCKETBOOTS": 500.0}
-SHAKE_AT_SPEED = {"JETPACK": 2.0, "ATMOSPHERESHAKE": 1.5, "SPEEDSHAKE": 1.5, "ROCKETBOOTS": 0.0}  # x stock, full speed
-SHAKE_FROM = (0.45, 1.3)   # speed / top speed: where the shake starts, and where it's full (boost reaches it)
+SHAKE_STOCK = {"JETPACK": 1.0}
+SHAKE_AT_SPEED = {"JETPACK": 1.0}  # x stock, full speed
+SHAKE_FLOOR = 0.1  # never 0
+SHAKE_FROM = (0.9, 1.3)   # speed / top speed: where the shake starts, and where it's full (boost reaches it)
 SHAKE_EASE = 0.5           # s
 LEVEL_FIELDS = ((CAM + 0x80, 0.0),    # OffsetY: the look point's height (game -0.6)
                 (CAM + 0x24, 0.0),    # BackSlopeAdjust (game -1.8)
@@ -87,6 +94,15 @@ class SpeedFX:
                     pm.write_float(base + a, v)
             except Exception:
                 pass
+            try:  # AeroPak: the space camera too, if it looks like ours (a crash can leave it pulled back)
+                sv_ = {a: pm.read_float(base + a) for a in SPACE_SHIPPED}
+                self.space_ok = all(START_OK_DIST[0] * v0 <= sv_[a] <= START_OK_DIST[1] * v0
+                                    for a, v0 in SPACE_SHIPPED.items())
+                if self.space_ok:
+                    for a, v in SPACE_SHIPPED.items():
+                        pm.write_float(base + a, v)
+            except Exception:
+                self.space_ok = False
             self.cur, self.vel = [1.0, 0.0, 0.0], [0.0, 0.0, 0.0]
             self.fov_out = 0.0
             self.written = None
@@ -282,7 +298,7 @@ class SpeedFX:
         k = 0.0 if k < 0.005 else (1.0 if k > 0.995 else k)
         for nm, a in ent.items():
             try:
-                self.pm.write_float(a, SHAKE_STOCK[nm] * SHAKE_AT_SPEED[nm] * k)
+                self.pm.write_float(a, SHAKE_STOCK[nm] * max(SHAKE_FLOOR, SHAKE_AT_SPEED[nm] * k))
             except Exception:
                 pass
         self._shake_on, self._shake_k, self._shake_w = True, k, k
@@ -295,6 +311,9 @@ class SpeedFX:
         try:
             pm.write_float(b + BACK_MIN, SHIPPED[BACK_MIN] * dist + back)
             pm.write_float(b + BACK_MAX, SHIPPED[BACK_MAX] * dist + back)
+            if getattr(self, "space_ok", False):
+                pm.write_float(b + S_BACK_MIN, SPACE_SHIPPED[S_BACK_MIN] * dist + back)
+                pm.write_float(b + S_BACK_MAX, SPACE_SHIPPED[S_BACK_MAX] * dist + back)
             pm.write_float(b + FOV, SHIPPED[FOV] + fov)
             if self.blur_addr is not None:
                 pm.write_float(self.blur_addr, max(self.blur_orig, blur))

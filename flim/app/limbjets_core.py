@@ -1907,6 +1907,69 @@ def _si_hook(d, on):
     c_uint64.from_address(d["slot"]).value = want_
     k32.VirtualProtect(ctypes.c_void_p(d["slot"]), 8, old.value, ctypes.byref(ctypes.c_uint32()))
     return True
+# AeroPak: the game's own controller rumble (the jetpack's buzz) only at speed while flying the AeroPak, not at a
+# hover. Steam Input's TriggerVibration (30) / TriggerVibrationExtended (31) are wrapped like GetDigitalActionData:
+# flying, the strengths are scaled by how fast you're going (none below RUMBLE_SPEED[0] x top speed, all of it
+# from RUMBLE_SPEED[1]). AeroPak's own rumbles go to the pad directly and aren't touched.
+RUMBLE_FILTER = True
+RUMBLE_SPEED = (0.9, 1.3)
+SI_VIB = (30, 31)
+def _rumble_k():
+    if not RUMBLE_FILTER or not _flag.get("want"):
+        return 1.0
+    u = (_speed_frac() - RUMBLE_SPEED[0]) / (RUMBLE_SPEED[1] - RUMBLE_SPEED[0])
+    u = min(1.0, max(0.0, u))
+    return u * u * (3 - 2 * u)
+def _vib_install(d):
+    v = d.get("vib")
+    if v is not None:
+        return v
+    sc_ = k32.GetModuleHandleW("steamclient64.dll")
+    hmod = ctypes.c_void_p()
+    out = []
+    for i, n_ in ((SI_VIB[0], 2), (SI_VIB[1], 4)):
+        slot = d["vt"] + 8 * i
+        orig = c_uint64.from_address(slot).value
+        if not sc_ or not k32.GetModuleHandleExW(6, ctypes.c_void_p(orig), ctypes.byref(hmod)) or hmod.value != sc_:
+            log.info(f"controller: Steam Input's vibration slot {i} isn't where it should be -- game rumble untouched")
+            d["vib"] = []
+            return []
+        ft = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint64, *([ctypes.c_ushort] * n_))
+        fn = ft(orig)
+        def thunk(this, h, *s, _fn=fn):
+            try:
+                k_ = _rumble_k()
+                if k_ < 1.0:
+                    s = tuple(int(x * k_) for x in s)
+            except Exception:
+                pass
+            _fn(this, h, *s)
+        cb = ft(thunk)
+        out.append(dict(slot=slot, orig=orig, cb=cb, cb_addr=ctypes.cast(cb, ctypes.c_void_p).value, fn=fn))
+    d["vib"] = out
+    for e in out:
+        _si_hook(e, True)
+        slot_, orig_ = e["slot"], e["orig"]
+        def _unhook(_slot=slot_, _orig=orig_, _vp=k32.VirtualProtect):
+            try:
+                o_ = ctypes.c_uint32()
+                if _vp(ctypes.c_void_p(_slot), 8, 0x04, ctypes.byref(o_)):
+                    ctypes.c_uint64.from_address(_slot).value = _orig
+                    _vp(ctypes.c_void_p(_slot), 8, o_.value, ctypes.byref(ctypes.c_uint32()))
+            except Exception:
+                pass
+        import atexit as _atexit_vib
+        _atexit_vib.register(_unhook)
+    log.info("controller: the game's rumble only at speed while flying (Steam Input)")
+    return out
+def _vib_update(d):
+    try:
+        for e in _vib_install(d):
+            _si_hook(e, RUMBLE_FILTER)
+    except Exception as e_:
+        if not _SI.get("vib_err"):
+            _SI["vib_err"] = True
+            log.info(f"controller: rumble filter failed {e_!r}")
 def _si_update(now):
     if now < _SI["next_t"]:
         return
@@ -1933,6 +1996,7 @@ def _si_update(now):
             if not d:
                 return
         d["logic"] = _si_logic
+        _vib_update(d)
         if not _SI["act_h"]:
             _SI["act_h"] = {h_: bit for h_, bit in ((d["digital"](d["it"], nm.encode()), bit) for nm, bit in PAD_ACT)
                             if h_}
