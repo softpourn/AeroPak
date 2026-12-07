@@ -707,7 +707,9 @@ def obstacles():
 # 0.5 s while curving in), and lets go lined up at the entrance at docking speed (or 3 km above a planet at the
 # pulse drive's exit speed), where the station / freighter / anomaly pulls take over. Brake (L2) cancels.
 AP_ON = True
-AP_HOLD = 0.8
+AP_HOLD = 0.25         # s of multitool fire held on a target before the pull takes you
+AP_GUARD = True        # in flight, the multitool can't shoot what AeroPull is aimed at (planets, stations, freighters)
+AP_SIGHT_EVERY = 0.1   # s between checks for a pull target in your sights
 AP_CONE = 8.0          # deg off your view to pick a target (a planet's whole disc counts)
 AP_TAU = 0.72          # s: pull speed = distance left / this (halves every 0.5 s near the end)
 AP_MAX = 66000.0       # m/s: the pulse drive's top speed
@@ -761,6 +763,29 @@ def aeropull_targets(me):
         out.append(dict(name="the Space Anomaly", kind="anomaly", aim=mouth, size=400.0,
                         pts=[te_ - ax_ * (DOCK_MOUTH[1] + AP_LINEUP), mouth], axis=ax_))
     return out
+_ap_guard = {}  # AeroPak: clip slot -> rounds, held at 0 while AeroPull has a target in your sights
+def aeropull_guard(on):
+    """AeroPak: the multitool is AeroPull while you fly. Aimed at a noncombatant (a pull target) its
+    projectile weapon is held empty so it can't fire; aimed elsewhere it is a weapon again."""
+    w_ = arsenal.state.weapon
+    if on and AP_GUARD and w_:
+        try:
+            sel = struct.unpack("<i", pm.read_bytes(w_ + WEAPON_SEL, 4))[0]
+            if 0 <= sel < 32:
+                slot = w_ + arsenal.CLIP + 4 * sel
+                v_ = struct.unpack("<i", pm.read_bytes(slot, 4))[0]
+                if slot not in _ap_guard and 0 < v_ < 100000:
+                    _ap_guard[slot] = v_
+                if slot in _ap_guard and v_ != 0:
+                    pm.write_bytes(slot, struct.pack("<i", 0), 4)
+        except Exception:
+            pass
+    for slot in list(_ap_guard) if not (on and AP_GUARD) else ():
+        try:
+            pm.write_bytes(slot, struct.pack("<i", _ap_guard[slot]), 4)
+        except Exception:
+            pass
+        del _ap_guard[slot]
 def aeropull_pick(me, look):
     best = None
     for t in aeropull_targets(me):
@@ -1935,7 +1960,8 @@ def main():
     cruise_spd, cruise_end, cruise_out = 0.0, -CRUISE_COOLDOWN, None
     comet_w = 0.0  # AeroPak: the comet trail / camera pull-back weight
     speed_frac = 0.0  # AeroPak: speed / top speed (the hands' stardust reads it)
-    ap, ap_hold_t, ap_say = None, None, 0.0  # AeroPak: AeroPull state, when Square went down, next countdown line
+    ap_sight, ap_sight_t, ap_seen, ap_told = None, 0.0, None, False  # AeroPak: pull target in your sights
+    ap, ap_hold_t, ap_say = None, None, 0.0  # AeroPak: AeroPull state, when fire went down, next countdown line
     warp_lr = 0.0  # AeroPak: warp speed's rate of change in log space (1/s)
     cruise_fx = 0.0
     cruise_h = None
@@ -2334,7 +2360,9 @@ def main():
                    "speed_up" if ship_arms else "speed_down")
         if (on and ship_arms) != arsenal.state.on and arsenal.state.ready:
             arsenal.set_ship(on and ship_arms)
-        kl_ = arsenal.state.keep_loaded()
+        if _ap_guard and (not on or not FG[0]):
+            aeropull_guard(False)  # AeroPak: give the multitool its rounds back
+        kl_ = arsenal.state.keep_loaded() if not _ap_guard else None
         if not kl_ or getattr(arsenal.state, "clip_sel", None) != reload_sel:
             reload_tries, reload_sel = 0, getattr(arsenal.state, "clip_sel", None)
         firing_ = fire_held()
@@ -3501,25 +3529,37 @@ def main():
                     v = v * max(CRUISE_OUT_SPEED / sp_, math.exp(-dt / cruise_out))
             cruise_fx += ((1.0 if cruise else 0.0) - cruise_fx) * ease(dt, 0.2 if cruise else 0.8)
             # AeroPak: AeroPull
+            # the multitool's fire is AeroPull while flying in space: aimed at a noncombatant it pulls
             if AP_ON and space and on and player and fwd is not None and ap is None and pull is None:
-                if cl < 0:
+                if now >= ap_sight_t:
+                    ap_sight_t = now + AP_SIGHT_EVERY
+                    try:
+                        ap_sight = aeropull_pick(rd(player + 0x360), fwd)
+                    except Exception:
+                        ap_sight = None
+                    if ap_sight is not None and (ap_seen is None or ap_seen != ap_sight["name"]):
+                        print(f"AeroPull: {ap_sight['name']} in your sights (fire to pull)", flush=True)
+                    ap_seen = ap_sight["name"] if ap_sight is not None else None
+                if fire_held():
                     ap_hold_t = ap_hold_t if ap_hold_t is not None else now
-                    if now - ap_hold_t >= AP_HOLD:
-                        try:
-                            me_ap = rd(player + 0x360)
-                            tg_ = aeropull_pick(me_ap, fwd)
-                        except Exception:
-                            tg_ = None
-                        if tg_ is not None:
-                            cruise, cruise_lvl, ip_auto = False, 0.0, None
-                            ap = dict(t=tg_, i=0, spd=max(float(np.linalg.norm(v)), CRUISE_MIN), lr=0.0, t0=now)
-                            ap_say = now
-                            status(f"AeroPull: {tg_['name']}", "ready")
-                            ap_hold_t = None
+                    if ap_sight is None and not ap_told:
+                        ap_told = True
+                        print("AeroPull: nothing to pull in your sights (planets, stations, freighters, the Anomaly); "
+                              "firing as a weapon", flush=True)
+                    if ap_sight is not None and now - ap_hold_t >= AP_HOLD:
+                        tg_ = ap_sight
+                        cruise, cruise_lvl, ip_auto = False, 0.0, None
+                        ap = dict(t=tg_, i=0, spd=max(float(np.linalg.norm(v)), CRUISE_MIN), lr=0.0, t0=now)
+                        ap_say = now
+                        status(f"AeroPull: {tg_['name']}", "ready")
+                        ap_hold_t = None
                 else:
+                    ap_hold_t, ap_told = None, False
+            else:
+                ap_sight, ap_seen = (ap_sight if ap is not None else None), None
+                if ap is None:
                     ap_hold_t = None
-            elif ap is None:
-                ap_hold_t = None
+            aeropull_guard(ap is not None or ap_sight is not None)
             if ap is not None and (not space or not on or fin_ < 0 or now - brake_t < BRAKE_TIME or not player):
                 status("AeroPull let go" + (" (braked)" if fin_ < 0 or now - brake_t < BRAKE_TIME else ""))
                 ap = None
@@ -4061,6 +4101,10 @@ def _cleanup():
     if not _QUIT[0]:
         _QUIT[0] = True
         time.sleep(0.05)
+    try:
+        aeropull_guard(False)
+    except Exception:
+        pass
     try:
         audio.stop()
     except Exception:
