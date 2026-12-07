@@ -747,6 +747,9 @@ AP_PRESS_CONE = 25.0   # deg: what a Cross press still catches
 AP_SIGHT_EVERY = 0.1   # s between checks for a pull target in your sights
 AP_CONE = 15.0         # deg off your view to pick a target (a planet's whole disc counts)
 AP_TAU = 3.0           # s: pull speed = distance left / this (halves every 0.5 s near the end)
+AP_JUMPS = True        # AeroPak: above AP_JUMP_FROM the pull carries you in short jumps
+AP_JUMP_FROM = 12000.0  # m/s
+AP_JUMP_EVERY = 0.05    # s between jumps
 AP_MAX = 33000.0       # m/s: the pulse drive's top speed
 AP_W_UP = 2.0          # 1/s: the speed swells up smoothly (log-space spring, like the warp)
 AP_TURN = math.radians(30.0)  # rad/s it curves you toward the target (the ship's tag drag: 15-25)
@@ -3693,6 +3696,7 @@ def main():
                     cruise, cruise_lvl, ip_auto = False, 0.0, None
                     ap = dict(t=tg_, i=0, spd=max(float(np.linalg.norm(v)), CRUISE_MIN), lr=0.0, t0=now)
                     ap_say, ap_beacon = now, None
+                    landing = tg_["kind"] == "planet"  # AeroPak: a pull to a planet ends as a landing on it
                     status(f"AeroPull: pulling you to {tg_['name']}", "ready")
                 elif press_ and ap_sight is not None:
                     ap_beacon = ap_sight
@@ -3755,6 +3759,18 @@ def main():
                     else:
                         d1_ = dt_
                     v = d1_ * ap["spd"]
+                    # AeroPak: past what the game lets a body move (~20 km/s, and it fights you near a planet),
+                    # carry you in quick short jumps along the path (like the station / freighter hops)
+                    if AP_JUMPS and ap["spd"] > AP_JUMP_FROM:
+                        lj_ = ap.get("jt", now - dt)
+                        if (ap.get("jreq") is None or warp_done(ap["jreq"]) or now - lj_ > 0.25) and now - lj_ >= AP_JUMP_EVERY:
+                            step_ = min(ap["spd"] * (now - lj_), max(0.0, left_ - end_ * AP_TAU))
+                            if step_ > 1.0:
+                                w_ = me_ap + d1_ * step_
+                                ap["jreq"] = warp_to(tuple(w_), tuple(float(round(x / 1024.0) * 1024.0) for x in w_),
+                                                     tuple(d1_ * min(ap["spd"], AP_JUMP_FROM)), tuple(d1_))
+                            ap["jt"] = now
+                        v = d1_ * min(ap["spd"], AP_JUMP_FROM)
                     if now >= ap_say:
                         ap_say = now + 1.0
                         eta_ = AP_TAU * math.log(max(1.0, left_ / max(1.0, end_ * AP_TAU))) + 1.0
