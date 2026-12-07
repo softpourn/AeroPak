@@ -43,6 +43,7 @@ LEVEL_CAM = True
 # AeroPak: the game's camera shakes (GcCameraGlobals.CameraShakeTable, 0xC0 per entry, Name at 0x70,
 # StrengthScale at 0xA0). While flying: none at a hover; the jetpack / atmosphere / speed shakes come in only at
 # high speed, as a speed cue. Rocket boots' big shake stays off in flight. Stock scales put back when not flying.
+SHAKE_ON = False  # AeroPak: off: a black, pixelated hole showed on screen while these were written (2026-12-06)
 SHAKE_TABLE = G + 0x4A00
 SHAKE_STOCK = {"JETPACK": 1.0, "ATMOSPHERESHAKE": 1.0, "SPEEDSHAKE": 1.0, "ROCKETBOOTS": 500.0}
 SHAKE_AT_SPEED = {"JETPACK": 2.0, "ATMOSPHERESHAKE": 1.5, "SPEEDSHAKE": 1.5, "ROCKETBOOTS": 0.0}  # x stock, full speed
@@ -257,6 +258,8 @@ class SpeedFX:
         ent = self._shake_entries()
         if not ent:
             return
+        if not SHAKE_ON and frac is not None:
+            frac = None
         if frac is None:
             if getattr(self, "_shake_on", False):
                 for nm, a in ent.items():
