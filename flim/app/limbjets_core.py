@@ -529,9 +529,10 @@ def update(st, this):
     if want:
         for h in getattr(st, "pack_tk", ()):
             act(h, burner)
-        if not st.shown:
+        if not st.shown or getattr(st, "limb_mode_was", None) != limb_flames_mode():
+            st.limb_mode_was = limb_flames_mode()
             for h in st.limb_tk:
-                act(h, True)
+                act(h, limb_flames_on())  # AeroPak: limb_flames = no hides ones added earlier this session
     else:
         fading = (now - getattr(st, "want_t", -9.0) < 1.5 and getattr(st, "player", None)
                   and getattr(st, "side_gone", None) is not None
@@ -1044,6 +1045,8 @@ def _side_jets(st, want):
             tgt, tc_ = 0.0, FLAME_OUT_TIME
         elif k and push and i not in push and not brk:
             tgt, tc_ = 0.0, SIDE_FADE_TIME
+        elif limb_flames_mode() == "no":
+            tgt, tc_ = 0.0, FLAME_OUT_TIME
         elif limb_flames_mode() == "stardust":
             # AeroPak: hands only (0, 1), growing with speed; boots off
             u_sd = min(1.0, max(0.0, (_speed_frac() - STARDUST_SPEED[0]) / (STARDUST_SPEED[1] - STARDUST_SPEED[0])))
