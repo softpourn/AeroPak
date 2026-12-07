@@ -3868,6 +3868,14 @@ def _fire_poses(st):
 RIGID_SPEED = (45.0, 200.0)  # AeroPak: m/s where the body starts to stiffen, and where it is fully rigid
 RIGID_EASE = 0.35
 HIP_JOINTS = ("player01_l_leg_HipSHJnt", "player01_r_leg_HipSHJnt")
+def _side_out(hl, hr, down, sd):
+    """AeroPak: the body's outward direction for arm sd, level with the shoulders, from the hips (which the
+    arm pose never moves)."""
+    lat_, n_ = _norm(_add(hr, _scale(hl, -1.0)))
+    if n_ < 1e-3:
+        return lat_, 0.0
+    lat_, n_ = _norm(_add(lat_, _scale(down, -_dot(lat_, down))))
+    return (lat_ if sd == "r" else _scale(lat_, -1.0)), n_
 def _rigid_arms(st, dt):
     """AeroPak: the faster you fly, the stiffer the body: at top speed the arms lie pinned along your sides,
     palms in (jetpack look only)."""
@@ -3906,7 +3914,8 @@ def _rigid_arms(st, dt):
     try:
         # AeroPak: the body's own back direction (shoulder line x spine), so the arms move with the body and
         # never with the world; which way is "back" is a fixed property of the skeleton, settled once
-        lat_, nl_ = _norm(_add(_abs_pos(hs["r"][1]), _scale(_abs_pos(hs["l"][1]), -1.0)))
+        # (from the hips, not the shoulders: the arm pose moves the shoulders, which made it chase itself)
+        lat_, nl_ = _norm(_add(hr, _scale(hl, -1.0)))
         if nl_ > 1e-3:
             bk_, nb_ = _norm(_cross(down, lat_))
             if nb_ > 0.3:
@@ -3923,10 +3932,9 @@ def _rigid_arms(st, dt):
     if bw > e:  # AeroPak: air brake: arms and legs spread out as you slow down
         eb = bw * bw * (3 - 2 * bw)
         for sd in "lr":
-            o_, no_ = _norm(_add(_abs_pos(hs[sd][1]), _scale(C, -1.0)))
+            o_, no_ = _side_out(hl, hr, down, sd)
             if no_ < 1e-3:
                 continue
-            o_, _ = _norm(_add(o_, _scale(down, -_dot(o_, down))))
             # a skydiver's relaxed spread: upper arms out about 50 deg from the body, elbows bent, forearms
             # angled back up toward the head
             up_d = _norm(_add(_scale(o_, 0.65), _scale(down, 0.55)))[0]
@@ -3935,10 +3943,9 @@ def _rigid_arms(st, dt):
         _rigid_legs(st, C, hl, hr, down, eb, spread=AIRBRAKE_SPREAD)
         return
     for sd in "lr":
-        o_, no_ = _norm(_add(_abs_pos(hs[sd][1]), _scale(C, -1.0)))
+        o_, no_ = _side_out(hl, hr, down, sd)
         if no_ < 1e-3:
             continue
-        o_, _ = _norm(_add(o_, _scale(down, -_dot(o_, down))))
         # AeroPak: a static flight pose: arms out at half the air brake's angle, a little behind the hips,
         # palms forward and turned slightly in
         u_ = _norm(_add(_scale(o_, 0.30), _scale(down, 0.70)))[0]

@@ -100,7 +100,19 @@ SHIP_OVERSPEED = 0.9    # 1/s: how fast speed above the throttle's (a boost or b
 # Heading: the ship's follow is rate-limited and damped, not a snap to the camera. These make the body turn
 # after the camera smoothly (the turn rate eases in and out) instead of jerking with every camera twitch.
 HEAD_SMOOTH = 0.12
-HEAD_RATE_SMOOTH = 0.08
+HEAD_RATE_SMOOTH = 0.08      # how fast a turn builds up at a hover
+HEAD_RATE_SMOOTH_FAST = 0.35 # ... and at speed (the ship takes ~1.3 s to reach its full turn)
+HEAD_RATE_STOP = 0.12        # a turn settles faster than it starts (the ship: ~0.5 s)
+# Turn rate by speed (measured on the user's ship: ~42 deg/s at any speed). AeroPak turns tighter than the
+# ship but never whips round at speed: the cap is TURN_LAT_ACC / speed, between these limits.
+TURN_RATE_MIN = math.radians(63.0)   # the ship's 42 deg/s x1.5, at cruise, boost and warp speeds
+TURN_RATE_MAX = math.radians(200.0)  # slow and hovering
+TURN_LAT_ACC = 300.0                 # m/s^2
+def turn_cap(speed):
+    return max(TURN_RATE_MIN, min(TURN_RATE_MAX, TURN_LAT_ACC / max(1.0, float(speed))))
+def turn_ease(speed):
+    k_ = min(1.0, max(0.0, (float(speed) - 30.0) / 170.0))
+    return HEAD_RATE_SMOOTH + (HEAD_RATE_SMOOTH_FAST - HEAD_RATE_SMOOTH) * k_
 CUR_ENV = "planet"
 LEVEL_DEADZONE = math.radians(12)
 LOOK_PITCH_FULL = math.radians(28)
@@ -195,7 +207,7 @@ IP_GROWL_FADE_IN, IP_GROWL_FADE_OUT, IP_HUM_HANDOFF = 1.0, 1.2, 1.0
 IP_HUM_DUCK = (0.4, 0.0, 0.5, 1.5)
 CRUISE_DRAIN = 2.0
 CRUISE_LOW = 1000.0
-CRUISE_TIERS = ((1000.0, 6000.0), (15000.0, 50000.0), (100000.0, 200000.0))
+CRUISE_TIERS = ((1000.0, 200000.0),)  # AeroPak: one warp stage (was three: 6, 50, 200 km/s), separate from boost
 CRUISE_DETENT = 0.4
 DOCK_ON = False
 DOCK_MOUTH = (300.0, 1100.0)
@@ -1267,10 +1279,13 @@ class Steer:
                     err = self.yaw_sign * (2 * math.pi - abs(err))
                 if SHIP_FEEL and dt > 1e-4:
                     # AeroPak: a damped turn rate (eases in and out), capped at the fighter's turn rate
+                    spd_ = getattr(self, "speed", 0.0)
+                    cap_ = min(YAW_RATE_MAX, turn_cap(spd_))
                     want_r = err * ease(dt, HEAD_SMOOTH) * x * x * (3 - 2 * x) / dt
-                    want_r = max(-YAW_RATE_MAX, min(YAW_RATE_MAX, want_r))
+                    want_r = max(-cap_, min(cap_, want_r))
                     self.yaw_rate = getattr(self, "yaw_rate", 0.0)
-                    self.yaw_rate += (want_r - self.yaw_rate) * ease(dt, HEAD_RATE_SMOOTH)
+                    up_ = abs(want_r) > abs(self.yaw_rate) and want_r * self.yaw_rate >= 0.0
+                    self.yaw_rate += (want_r - self.yaw_rate) * ease(dt, turn_ease(spd_) if up_ else HEAD_RATE_STOP)
                     step = self.yaw_rate * dt
                     if step * err < 0.0 or abs(step) > abs(err):
                         step = err if step * err > 0.0 else 0.0
@@ -1284,9 +1299,12 @@ class Steer:
             pt = max(-PITCH_LIMIT, min(PITCH_LIMIT, math.atan2(d, s))) if true_view else 0.0
             if SHIP_FEEL and dt > 1e-4:
                 err_p = pt - self.pitch
-                want_r = max(-PITCH_RATE_MAX, min(PITCH_RATE_MAX, err_p * ease(dt, HEAD_SMOOTH) / dt))
+                spd_ = getattr(self, "speed", 0.0)
+                cap_ = min(PITCH_RATE_MAX, turn_cap(spd_) * 0.85)
+                want_r = max(-cap_, min(cap_, err_p * ease(dt, HEAD_SMOOTH) / dt))
                 self.pitch_rate = getattr(self, "pitch_rate", 0.0)
-                self.pitch_rate += (want_r - self.pitch_rate) * ease(dt, HEAD_RATE_SMOOTH)
+                up_ = abs(want_r) > abs(self.pitch_rate) and want_r * self.pitch_rate >= 0.0
+                self.pitch_rate += (want_r - self.pitch_rate) * ease(dt, turn_ease(spd_) if up_ else HEAD_RATE_STOP)
                 gap = self.pitch_rate * dt
                 if gap * err_p < 0.0 or abs(gap) > abs(err_p):
                     gap = err_p if gap * err_p > 0.0 else 0.0
@@ -1458,7 +1476,8 @@ def fly_step(v, dt, fwd, right, cam_up, up, fw, st, cl, boost, drag_k=1.0, drags
             vd = nv / spd
             ang = math.acos(float(np.clip(np.dot(vd, fwd), -1.0, 1.0)))
             if ang < math.radians(100):
-                vd = slerp_toward(vd, fwd, min(ang * ease(dt, 1.0 / TURN_GRIP), CARVE_RATE_MAX * dt))
+                vd = slerp_toward(vd, fwd, min(ang * ease(dt, 1.0 / TURN_GRIP),
+                                               min(CARVE_RATE_MAX, turn_cap(spd) * 1.25) * dt))
                 nv = vd * spd
     if not np.isfinite(nv).all():
         nv = v if np.isfinite(v).all() else np.zeros(3)
@@ -2937,6 +2956,7 @@ def main():
                 if stk_ is not None:
                     sp_ = PAD.cfg.get("steer_speed", 1.0)
                     stk_ = (stk_[0] * sp_, stk_[1] * sp_)
+                steer.speed = float(np.linalg.norm(v)) if on else 0.0
                 fwd, right, cam_up = steer.update(dt, look, now, true_view, stick=stk_)
             if right is not None and FLIP_STRAFE:
                 right = -right
