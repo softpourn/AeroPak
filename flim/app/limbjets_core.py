@@ -226,15 +226,38 @@ def refresh_before(st, this):
     st.effect = None
 REC_COUNT, REC_DATA, REC_SIZE = 0x624, 0x628, 0xF0
 REC_NODES = (0x0, 0x4, 0xC)
+_LIMB_MODE = [0.0, "no"]
+def limb_flames_mode():
+    """AeroPak: settings.ini [effects] limb_flames: no (default), yes (FLIM's hand and boot flames) or stardust
+    (a faint trail from the hands only, glowing bigger and hotter with speed). Re-read every 2 s."""
+    now = time.perf_counter()
+    if now - _LIMB_MODE[0] > 2.0:
+        _LIMB_MODE[0] = now
+        import configparser
+        cp = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=(";", "#"), strict=False)
+        try:
+            cp.read(os.path.join(os.path.dirname(ROOT), "settings.ini"), encoding="utf-8-sig")
+            v = cp.get("effects", "limb_flames", fallback="no").strip().lower()
+        except Exception:
+            v = "no"
+        _LIMB_MODE[1] = "stardust" if v == "stardust" else "yes" if v in ("yes", "true", "1", "on") else "no"
+    return _LIMB_MODE[1]
 def limb_flames_on():
-    """AeroPak: settings.ini [effects] limb_flames (default no: only the jetpack's own flames)."""
-    import configparser
-    cp = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=(";", "#"), strict=False)
+    return limb_flames_mode() != "no"
+# AeroPak: the hands' stardust: size from a faint glow at a hover to this at full boost (warp included)
+STARDUST_SIZE = (0.12, 0.7)
+STARDUST_SPEED = (0.05, 1.6)   # speed / top speed across which it grows
+def _speed_frac():
+    if _THR is None:
+        return 0.0
     try:
-        cp.read(os.path.join(os.path.dirname(ROOT), "settings.ini"), encoding="utf-8-sig")
-        return cp.get("effects", "limb_flames", fallback="no").strip().lower() in ("yes", "true", "1", "on")
+        t_, = _struct.unpack_from("<d", _THR, 0)
+        f_, = _struct.unpack_from("<f", _THR, 32)
     except Exception:
-        return False
+        return 0.0
+    if not -0.05 <= time.perf_counter() - t_ < THR_STALE or not math.isfinite(f_):
+        return 0.0
+    return max(0.0, f_)
 _STYLE = [0.0, None]
 def jetpack_style():
     """AeroPak: settings.ini [effects] pose = jetpack (default): no Iron Man hand poses, and no flame
@@ -467,6 +490,8 @@ def update(st, this):
     if now >= getattr(st, "reader_check", 0.0):
         st.reader_check = now + 1.0
         _ensure_reader()
+    if limb_flames_on() and not getattr(st, "limb_nodes", None) and not getattr(st, "limb_asked", False):
+        st.limb_asked, st.rebuild = True, True  # AeroPak: hand flames switched on mid-session: add them when landed
     if not hasattr(st, "limb_nodes") or (getattr(st, "rebuild", False) and _flag.get("read")
                                          and not _flag["want"] and _steer() is None):
         st.rebuild = False
@@ -725,7 +750,7 @@ def _pack_share(st, want):
 # AeroPak: the comet trail. At speed (the flight script's comet weight: from near top speed to full boost, warp
 # always full) the backpack's two jet groups light up, stretch back along their flame axis and splay a little
 # outward into a V. Scales never go below the game's own size (a zero scale corrupted the screen once).
-COMET_ON = True
+COMET_ON = False  # AeroPak: off: the user found it looked bad (2026-12-06); hand stardust instead
 COMET_LEN = 4.0      # flame length at full weight: 1 + this
 COMET_WIDTH = 0.25   # and width
 COMET_SPLAY = 0.18   # how far each flame tips outward (fraction of the way to straight out, ~16 deg)
@@ -1019,6 +1044,11 @@ def _side_jets(st, want):
             tgt, tc_ = 0.0, FLAME_OUT_TIME
         elif k and push and i not in push and not brk:
             tgt, tc_ = 0.0, SIDE_FADE_TIME
+        elif limb_flames_mode() == "stardust":
+            # AeroPak: hands only (0, 1), growing with speed; boots off
+            u_sd = min(1.0, max(0.0, (_speed_frac() - STARDUST_SPEED[0]) / (STARDUST_SPEED[1] - STARDUST_SPEED[0])))
+            tgt = (STARDUST_SIZE[0] + (STARDUST_SIZE[1] - STARDUST_SIZE[0]) * u_sd * u_sd * (3 - 2 * u_sd)) if i < 2 else 0.0
+            tc_ = 0.25
         else:
             tgt = DROP_JET_SIZE if dsc else 0.0 if i in off_ else gsz
             tc_ = FLAME_IGNITE_TIME if now - getattr(st, "want_t", -9.0) < 0.5 else SIDE_FADE_TIME
@@ -2737,10 +2767,10 @@ SPACE_EXTRA_FADE = 0.35
 SPACE_EXTRA_EASE = 0.2
 SPACE_EXTRA_RANGE = (-15.0, 70.0)
 SPINE_PLANET_PITCH = -12.0
-SPACE_LINE_SERVO = True
+SPACE_LINE_SERVO = False  # AeroPak: off: it chased the drawn body line a frame late and rocked the body (the teeter)
 SPACE_LINE_TARGET = (12.0, 78.0)  # AeroPak: nearly flat at full speed, like planet flight (was 56)
 SPACE_LINE_GAIN = 1.5
-SPACE_LINE_MAX = 85.0
+SPACE_LINE_MAX = 30.0  # AeroPak: the trim can't wind the body past this (was 85: chased the teeter head-down)
 def _drawn_body_line(st):
     bj = getattr(st, "body_joints", None)
     cf_ = _cam_frame()
@@ -3251,7 +3281,7 @@ def pose(st, comp, flying):
         thr_k_ = _throttle()
         if kf < 0 or (thr_k_ is not None and thr_k_[4] & THR_BRAKING):
             P = min(P, BRAKE_PITCH_MAX)  # AeroPak: braking never tips the head below the hips
-        if kf > 0:
+        if kf > 0 and sup is None:  # AeroPak: not in space, where the camera already sets "up"
             ve = getattr(st, "view_elev", 0.0)
             if ve <= 0.0:
                 nd = min(1.0, -ve / NOSE_CAM_DOWN[1]) ** NOSE_LOOK_CURVE
@@ -3265,10 +3295,12 @@ def pose(st, comp, flying):
             nb += (na - nb) * k
             st.nose_a, st.nose_b = na, nb
             st.nose_preset = False
+            # AeroPak: blend toward the look-down / look-up lean by how far you look; no floors (a floor of
+            # PITCH_UP whenever nb read a hair below zero snapped the lean 25 deg back and forth: the teeter)
             if nb >= 0.0:
                 P = min(P, PITCH_MAX) + (PITCH_MAX - min(P, PITCH_MAX)) * nb
             else:
-                P = max(P, PITCH_UP) + (PITCH_UP - max(P, PITCH_UP)) * -nb
+                P = P + (min(P, PITCH_UP) - P) * -nb
         else:
             st.nose_a = st.nose_b = 0.0
         if LEAN_DIAG and flying:
@@ -3280,7 +3312,9 @@ def pose(st, comp, flying):
                 log.info(f"lean: P {P:5.1f} kf {kf} ks {ks} kv {kv} vf {vf:6.1f} vu {vu:6.1f} path {st.path_elev:5.1f} "
                          f"view {getattr(st, 'view_elev', 0.0):5.1f} nose {getattr(st, 'nose_b', 0.0):5.2f} flags {fl_} "
                          f"dive {getattr(st, 'dive', 0.0):.2f} flare {getattr(st, 'flare', 0.0):.2f} "
-                         f"q {getattr(st, 'q_w', 0.0):.2f}")
+                         f"q {getattr(st, 'q_w', 0.0):.2f} trim {getattr(st, 'sp_trim', 0.0):5.1f} "
+                         f"line {getattr(st, 'sp_line', 0.0):5.1f} loc {getattr(st, 'lean_loc', [0, 0])[0]:5.1f} "
+                         f"extra {getattr(st, 'sp_extra', 0.0):5.1f}")
         st.flip = kf > 0 and P >= (NOSE_UNFLIP_P if getattr(st, "flip", False) else NOSE_FLIP_P)
         if getattr(st, "in_water", False):
             P = min(P, WATER_PITCH_MAX)
