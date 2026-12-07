@@ -5195,8 +5195,11 @@ def _map_export(st):
     for i, (k, x, y, z) in enumerate(rows):
         _struct.pack_into("<I3f", buf, 16 + 16 * i, k, x, y, z)
     _MAPSHM[:len(buf)] = bytes(buf)
-SPACE_UNFOLD = False
-SPACE_ROOT_CORR = True  # AeroPak: on: subtracts the stock animation's extra torso bend (FLIM's anims are moved out)
+# AeroPak: the stock jetpack animation bends the torso ~52 deg in space. Straighten the spine (unfold) so the
+# body is one straight line and the whole body takes the lean (max 88 deg: the head is never below the feet),
+# instead of tilting the root 52 deg less (that left the legs hanging and the torso folded: a jackknife).
+SPACE_UNFOLD = True
+SPACE_ROOT_CORR = False
 UNFOLD_MAX = 80.0
 def _node_parent(h):
     import nmspy.data.types as nms_
