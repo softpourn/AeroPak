@@ -600,6 +600,61 @@ class HazardFx:
         self.orig.clear()
         self.zeroed = False
 hazard_fx = HazardFx()
+class HazardShield:
+    """AeroPak: no hazard damage (cold, heat, toxic, radiation) while you fly the AeroPak, unless
+    [effects] hazard_damage_in_flight = yes. Zeroes GcPlayerGlobals' hazard damage / wound rates (hard and
+    normal modes) while flying and puts them back when you land or quit."""
+    OFFS = (0x1398, 0x139C, 0x168C, 0x1690)  # Hard/Normal ModeHazardDamageRateMultiplier, ...WoundRateMultiplier
+    STOCK = (0.3, 0.5, 0.8, 0.8)  # the shipped values, in case a crash left them zeroed
+    def __init__(self):
+        self.saved = None
+        self.told = False
+    def _g(self):
+        return BASE + O.rva("waterspeed.BLOCK") - 0x1A60 if BASE else None
+    def update(self, flying):
+        if not getattr(self, "repaired", False):
+            self.repaired = True
+            if not flying:
+                self.repair()
+        want = flying and not SET.effects.get("hazard_damage_in_flight", False)
+        try:
+            g_ = self._g()
+            if g_ is None:
+                return
+            if want and self.saved is None:
+                self.saved = [(v if v > 0.0 else s) for v, s in
+                              zip((pm.read_float(g_ + o) for o in self.OFFS), self.STOCK)]
+                for o in self.OFFS:
+                    pm.write_float(g_ + o, 0.0)
+                if not self.told:
+                    self.told = True
+                    print("hazard shield: no hazard damage while you fly", flush=True)
+            elif not want and self.saved is not None:
+                self.restore()
+        except Exception as e:
+            if not self.told:
+                self.told = True
+                print(f"hazard shield: couldn't change it ({e!r})", flush=True)
+    def restore(self):
+        if self.saved is None:
+            return
+        try:
+            g_ = self._g()
+            for o, v in zip(self.OFFS, self.saved):
+                pm.write_float(g_ + o, v)
+        except Exception:
+            pass
+        self.saved = None
+    def repair(self):
+        """Startup: a crash mid-flight left the rates at 0: put the shipped values back."""
+        try:
+            g_ = self._g()
+            for o, s in zip(self.OFFS, self.STOCK):
+                if pm.read_float(g_ + o) == 0.0:
+                    pm.write_float(g_ + o, s)
+        except Exception:
+            pass
+hazard_shield = HazardShield()
 def cam_axes():
     r = viewdir.cam_axes(pm, BASE) if viewdir is not None and BASE is not None else None
     if r is None:
@@ -2494,6 +2549,7 @@ def main():
                          "brake_right": 1.0 if on and side_ and kd_ and ks_ else 0.0})
         water_speed.update(on)
         hazard_fx.update(on and not suspended)
+        hazard_shield.update(on)
         swim_anims.update(on and water, (kw_ or carried_) and not quarter_, ks_ or (on and THROTTLE_MODE and reversing),
                           ka_ and side_, kd_ and side_)
         dt, last = min(now - last, 0.05), now
@@ -4457,6 +4513,7 @@ def _cleanup():
         pass
     try:
         hazard_fx.restore()
+        hazard_shield.restore()
     except Exception:
         pass
     try:

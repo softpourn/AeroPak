@@ -53,7 +53,7 @@ DEFAULTS = {
                   interplanetary="yes", hum_volume=0.55),
     "hud": dict(hud="yes", space_map="yes", shock_waves="yes"),
     "effects": dict(style="minimal", warp_effects="yes", warp_blur="no", warp_glow="no", limb_flames="no", pose="jetpack",
-                    hazard_effects_in_flight="no"),
+                    hazard_effects_in_flight="no", hazard_damage_in_flight="no"),
     "panel": dict(always_on_top="no", open_with_flight="no", confirm_quit="yes", warm_start="yes"),
     "debug": dict(flight_log="no", verbose="no"),
 }

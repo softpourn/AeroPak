@@ -218,7 +218,10 @@ ROWS = [
         "choice", (("jetpack", "jetpack"), ("ironman", "iron man")), None),
     Row("VISUALS", "camera", "effects", "hazard_effects_in_flight", "Hazard effects in flight",
         "Off: the game's frost, heat, toxic and radiation screen effects stay away while you fly, as in a ship "
-        "(they come back when you land). Your protection still drains as usual.", "toggle", None, None),
+        "(they come back when you land).", "toggle", None, None),
+    Row("VISUALS", "camera", "effects", "hazard_damage_in_flight", "Hazard damage in flight",
+        "Off: cold, heat, toxic and radiation can't hurt you while you fly the AeroPak (they can again once you "
+        "land). On: as on foot.", "toggle", None, None),
     Row("VISUALS", "warp", "effects", "style", "Effects",
         "Minimal: the camera eases back as you speed up and a light motion blur, nothing drawn over the game. "
         "Full: the streaks, booms, glow and camera kicks too.", "choice", (("minimal", "minimal"), ("full", "full")), None),
