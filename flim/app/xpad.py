@@ -203,14 +203,16 @@ PAD_DEFAULTS = dict(
     fly_toggle="none", # AeroPak: no double-tap: hold Square to take off and land
     fly_hold="X",      # AeroPak: double-tap Square to take off / land
     aeropull="A",      # AeroPak: Cross = AeroPull (beacon, then pull) on a noncombatant, the blaster otherwise
-    climb="Y",         # AeroPak: Triangle up, Circle down
-    descend="B",
+    climb="none",      # AeroPak: no up / down in flight (Triangle and Circle are warp and boost; the d-pad
+    descend="none",    # is the game's)
     roll_left="LB",
     roll_right="RB",
     afterburner="LS",  # AeroPak: hold L3 to boost
+    boost_alt="B",     # AeroPak: ... or hold Circle
     faster="RIGHT",
     slower="LEFT",
     sonic_boom="LB+RB",  # AeroPak: the warp, like the game's pulse drive (L1 + R1 held)
+    warp_alt="Y",      # AeroPak: ... or Triangle
     throttle_up="RT",  # AeroPak: R2 thrusts, L2 brakes
     throttle_down="LT",
     hard_brake="none",
@@ -229,7 +231,8 @@ PAD_DEFAULTS = dict(
 )
 PULSE = 0.06
 FLIGHT_ONLY = ("climb", "descend", "roll_left", "roll_right", "afterburner", "faster", "slower",
-               "sonic_boom", "hard_brake", "quit", "throttle_up", "throttle_down", "aeropull", "fly_hold")
+               "sonic_boom", "hard_brake", "quit", "throttle_up", "throttle_down", "aeropull", "fly_hold",
+               "boost_alt", "warp_alt")
 RETIRED_PAD = ("shoulder_swap", "barrel_left", "barrel_right")
 FLICK_WINDOW = 0.4
 TRIGGER_BITS = dict(LT=0x10000, RT=0x20000)
@@ -425,10 +428,14 @@ class FlightPad:
         if (flying and len(ab_) == 1 and self._val(ab_) > 0.5 and keymap.get("afterburner")
                 and not (ab_[0] in qset and all(self._val((b,)) > 0.5 for b in q))):  # both stick clicks = quit
             keys.add(keymap["afterburner"])
+        if flying and c.get("boost_alt") and self._val(c["boost_alt"]) > 0.5 and keymap.get("afterburner"):
+            keys.add(keymap["afterburner"])  # AeroPak: Circle boosts too
         self.climb_held = flying and self._val(c["climb"]) > 0.5
         self.descend_held = flying and self._val(c["descend"]) > 0.5
         sb_ = c["sonic_boom"]
         sonic_held = flying and self._val(sb_) > 0.5 and not (set(sb_) & qset and set(sb_) & self.combo_used)
+        if flying and c.get("warp_alt") and self._val(c["warp_alt"]) > 0.5:
+            sonic_held = True  # AeroPak: Triangle warps too
         for action, held in (("climb", self.climb_held), ("descend", self.descend_held), ("sonic_boom", sonic_held)):
             if held and keymap.get(action):
                 keys.add(keymap[action])
@@ -487,14 +494,14 @@ class FlightPad:
         state = ("found" if slots() or (self.pad.connected if hasattr(self.pad, "connected") else None)
                  else "none plugged in yet (picked up when you plug one in)")
         brake = f"{n('hard_brake')} or double-flick the stick back" if c["hard_brake"] else "double-flick the stick back"
-        ab_ = (f"{n('afterburner')} or double-flick the stick up" if c["afterburner"]
+        ab_ = (f"{n('afterburner')} / {n('boost_alt')} or double-flick the stick up" if c["afterburner"]
                else "double-flick the stick up")
         return (f"controller {state} (PlayStation: Cross = A, Circle = B, Square = X, Triangle = Y, L1/R1 = LB/RB, "
                 f"L2/R2 = LT/RT): double-tap {n('fly_toggle')} fly, left stick move, right stick camera; "
                 f"flying: {n('throttle_up')}/{n('throttle_down')} thrust/brake, "
                 + ("left stick steers like a ship, " if c.get("steer") else "")
                 + f"{n('climb')}/{n('descend')} up/down, {n('roll_left')}/{n('roll_right')} roll "
-                f"(a sidestep at a hover), hold {ab_} boost, hold {n('sonic_boom')} in space warp, "
+                f"(a sidestep at a hover), hold {ab_} boost, hold {n('sonic_boom')} or {n('warp_alt')} in space warp, "
                 f"{brake} hard brake, "
                 + ("" if {"faster", "slower"} <= self.inert else f"{n('faster')}/{n('slower')} speed, ")
                 + f"hold {n('quit')} quit (the game ignores those buttons while you fly; on foot they're the game's)")

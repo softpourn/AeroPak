@@ -104,6 +104,13 @@ SHIP_DROP = {"space": 1100.0}
 # AeroPak's boost covers its own speed range in the same times.
 SHIP_BOOST_TIME = {"planet": (2.8, 1.5), "space": (4.5, 3.0)}
 _SHIP_SHED = [0.0]      # m/s^2 the extra speed sheds at, set when it starts (0 = not shedding)
+# AeroPak: the ship's speeds (measured 2026-12-07), m/s: (full thrust, boost top). These replace the
+# [planet] / [space] top_speed and boost settings while SHIP_FEEL is on.
+SHIP_SPEEDS = {"planet": (200.0, 1390.0), "space": (300.0, 3700.0)}
+# AeroPak: the pulse drive: the game's MiniWarpSpeed (66 km/s; 69.5 measured with bonuses), held until it
+# drops out this far above the planet, then straight down to the exit speed (the ship does it in a frame)
+SHIP_PULSE_KMS = 66.0
+SHIP_PULSE_DROP = 12000.0
 SHIP_JERK_TIME = 0.0    # AeroPak: no engine to warm up: the full push from the first frame (the ship eases in ~0.3 s)
 _SHIP_PUSH = [0.0]      # the push right now, m/s^2
 SHIP_ARRIVE = 0.35      # seconds: the soft arrival at the throttle's speed (no lurch as you reach it)
@@ -1324,8 +1331,12 @@ def apply_profile(env):
     CUR_ENV = env
     p = getattr(SET, env)
     MAX_SPEED = float(p["top_speed"])
-    MIN_SPEED = min(float(SET.flight["min_speed"]), MAX_SPEED * 0.5)
     AFTERBURNER = float(p["boost"])
+    if SHIP_FEEL and env in SHIP_SPEEDS:  # AeroPak: the ship's speeds (m/s -> throttle units)
+        mps_ = THRUST_FWD / 18.0 / (SPACE_DRAG_THRUST if env == "space" else DRAG_THRUST)
+        MAX_SPEED = SHIP_SPEEDS[env][0] / mps_
+        AFTERBURNER = SHIP_SPEEDS[env][1] / SHIP_SPEEDS[env][0]
+    MIN_SPEED = min(float(SET.flight["min_speed"]), MAX_SPEED * 0.5)
     THROTTLE_UP = float(p["acceleration"])
     if env == "water":
         WATER_MAX_SPEED = MAX_SPEED
@@ -1955,11 +1966,12 @@ def apply_settings(S):
     SONIC_BOOST, SONIC_CHARGE_TIME, SONIC_REFILL_TIME, SONIC_KICK_SCALE = (b["boost"], b["charge_time"],
                                                                           b["refill_time"], b["kick_scale"])
     c = S.cruise
-    k_ = c["top_speed_kms"] * 1000.0 / 200000.0
+    kms_ = SHIP_PULSE_KMS if SHIP_FEEL else c["top_speed_kms"]  # AeroPak: the ship's pulse speed
+    k_ = kms_ * 1000.0 / 200000.0
     CRUISE_TIERS = tuple((lo * k_, hi * k_) for lo, hi in _CRUISE_TIERS0)
     CRUISE_TIERS = ((max(_CRUISE_TIERS0[0][0], CRUISE_TIERS[0][0]), max(CRUISE_START * 1.5, CRUISE_TIERS[0][1])),
                     ) + CRUISE_TIERS[1:]
-    CRUISE_MAX = c["top_speed_kms"] * 1000.0
+    CRUISE_MAX = kms_ * 1000.0
     CRUISE_FAR = (_CRUISE_FAR0[0] * k_, _CRUISE_FAR0[1])
     CRUISE_SEG_FILL = (IP_CHARGE_TIME, c["tier_fill_time"], c["tier_fill_time"])
     CRUISE_DRAIN = c["drain_time"]
@@ -3707,7 +3719,8 @@ def main():
                 if cruise and cruise_lvl <= 0.0:
                     cruise, cruise_end, cruise_out = False, now, CRUISE_OUT
                     print("interplanetary cruise off (its level down to none)", flush=True)
-                elif not cruise and cruise_lvl > 0.0 and fwd is not None and now - cruise_end >= CRUISE_COOLDOWN:
+                elif (not cruise and cruise_lvl > 0.0 and fwd is not None and now - cruise_end >= CRUISE_COOLDOWN
+                      and (not SHIP_FEEL or cruise_mark(cruise_lvl) >= 1)):  # AeroPak: the jump comes after the charge
                     cruise, cruise_out, cruise_t0 = True, None, now
                     cruise_spd, warp_lr = max(float(np.linalg.norm(v)), CRUISE_MIN), 0.0
                     print(f"INTERPLANETARY CRUISE (level {cruise_lvl * 100:.0f} %)", flush=True)
@@ -3877,7 +3890,15 @@ def main():
                             cruise_h = nv_[1]
                     except Exception:
                         pass
-                if cruise_h is not None:
+                if cruise_h is not None and SHIP_FEEL:
+                    if cruise_h < max(CRUISE_FLOOR, SHIP_PULSE_DROP):  # AeroPak: full pulse speed, then out
+                        cruise, cruise_end, cruise_out = False, now, CRUISE_OUT_ATMO
+                        cruise_spd = CRUISE_OUT_SPEED
+                        sp_ = float(np.linalg.norm(v))
+                        if sp_ > CRUISE_OUT_SPEED:
+                            v = v * (CRUISE_OUT_SPEED / sp_)
+                        print(f"pulse drops out: {cruise_h / 1000:.1f} km above the planet", flush=True)
+                elif cruise_h is not None:
                     top_ = max(CRUISE_MAX, min(CRUISE_FAR[0], cruise_h / CRUISE_FAR[1])) * cap / CRUISE_MAX
                     cap = min(top_, max(CRUISE_MIN, CRUISE_K * cruise_h))
                     if cruise_h < CRUISE_FLOOR:
@@ -4412,8 +4433,8 @@ def main():
             if not landing:
                 auto_land = False
             if landing and on:
-                # AeroPak: thrust during a pull, or the landing after one, doesn't call it off; Triangle (up) does
-                if (cl > 0 or (fw > 0.05 and not auto_land)) and ap is None:
+                # AeroPak: thrust during a pull, or the landing after one, doesn't call it off; boosting does
+                if (cl > 0 or burning or (fw > 0.05 and not auto_land)) and ap is None:
                     landing = False
                     status("landing called off")
                 elif space:
@@ -4444,7 +4465,7 @@ def main():
                     v = vh_ + up * vu_
             elif landing:
                 landing = False
-            if APPROACH_ON and space and player and pull is None and ap is None:
+            if APPROACH_ON and space and player and pull is None and ap is None and not (SHIP_FEEL and cruise):
                 if now >= appr_t:
                     appr_t = now + APPROACH_EVERY
                     try:
