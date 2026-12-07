@@ -3168,7 +3168,7 @@ def pose(st, comp, flying):
                 log.info(f"lean: P {P:5.1f} kf {kf} ks {ks} kv {kv} vf {vf:6.1f} vu {vu:6.1f} path {st.path_elev:5.1f} "
                          f"view {getattr(st, 'view_elev', 0.0):5.1f} nose {getattr(st, 'nose_b', 0.0):5.2f} flags {fl_} "
                          f"dive {getattr(st, 'dive', 0.0):.2f} flare {getattr(st, 'flare', 0.0):.2f} "
-                         f"lean {getattr(st, 'lean', 0.0):5.1f} q {getattr(st, 'q_w', 0.0):.2f}")
+                         f"q {getattr(st, 'q_w', 0.0):.2f}")
         st.flip = kf > 0 and P >= (NOSE_UNFLIP_P if getattr(st, "flip", False) else NOSE_FLIP_P)
         if getattr(st, "in_water", False):
             P = min(P, WATER_PITCH_MAX)
@@ -3886,19 +3886,28 @@ def _side_out(hl, hr, down, sd):
         return lat_, 0.0
     lat_, n_ = _norm(_add(lat_, _scale(down, -_dot(lat_, down))))
     return (lat_ if sd == "r" else _scale(lat_, -1.0)), n_
+POSE_SP_EASE = 0.8           # AeroPak: seconds the pose's speed lags your real speed (poses glide, never snap)
+POSE_HOVER_TO = (15.0, 140.0)  # m/s: the hover pose gives way to the flight pose across this range
+POSE_PIN = (220.0, 480.0)      # m/s: and the flight pose to arms pinned along the sides across this one
+POSE_ARMS_W = 0.9              # how fully the arms take the pose
+HOVER_OUT = 0.62               # the hover pose: arms angled down and out (about 38 deg from the body)
+HOVER_PALM_OUT = 0.35          # palms forward, turned a little outward
 def _rigid_arms(st, dt):
-    """AeroPak: the faster you fly, the stiffer the body: at top speed the arms lie pinned along your sides,
-    palms in (jetpack look only)."""
-    sp = getattr(st, "rigid_sp", 0.0) if (getattr(st, "want", False) or _flag.get("want")) else 0.0
-    lo, hi = RIGID_SPEED
-    tgt = 0.0 if jetpack_style() is False else min(1.0, max(0.0, (sp - lo) / (hi - lo)))
+    """AeroPak: flight poses by speed. Hovering: arms down and out, palms forward and open (the guiding pose).
+    Faster: the arms ease back into the flight pose, then pin along the sides; legs straighten, toes point.
+    The stages follow a smoothed speed, spread wide, so they glide into each other."""
+    flying = bool(getattr(st, "want", False) or _flag.get("want"))
+    sp = getattr(st, "rigid_sp", 0.0) if flying else 0.0
+    ps = getattr(st, "pose_sp", 0.0)
+    ps += (sp - ps) * (1.0 - math.exp(-dt / POSE_SP_EASE))
+    st.pose_sp = ps = ps if flying else 0.0
+    style_ok = jetpack_style() is not False
+    tgt = 1.0 if flying and style_ok else 0.0
     thr_b = _throttle()
-    brk = bool(thr_b is not None and thr_b[4] & THR_BRAKING) and sp > AIRBRAKE_MIN and jetpack_style() is not False
+    brk = bool(thr_b is not None and thr_b[4] & THR_BRAKING) and sp > AIRBRAKE_MIN and style_ok
     bw = getattr(st, "brake_pose_w", 0.0)
     bw += ((1.0 if brk else 0.0) - bw) * (1.0 - math.exp(-dt / AIRBRAKE_EASE))
     st.brake_pose_w = bw = 0.0 if (not brk and bw < 0.01) else bw
-    if bw > 0.0:
-        tgt = tgt * (1.0 - bw)
     w = getattr(st, "rigid_w", 0.0)
     w += (tgt - w) * (1.0 - math.exp(-dt / RIGID_EASE))
     st.rigid_w = w = 0.0 if (tgt == 0.0 and w < 0.01) else w
@@ -3922,9 +3931,9 @@ def _rigid_arms(st, dt):
     e = w * w * (3 - 2 * w)
     back_ = None
     try:
-        # AeroPak: the body's own back direction (shoulder line x spine), so the arms move with the body and
-        # never with the world; which way is "back" is a fixed property of the skeleton, settled once
-        # (from the hips, not the shoulders: the arm pose moves the shoulders, which made it chase itself)
+        # the body's own back direction (hip line x spine), so the arms move with the body, never the world;
+        # which way is "back" is a fixed property of the skeleton, settled once (from the hips: the arm pose
+        # moves the shoulders, which made it chase itself)
         lat_, nl_ = _norm(_add(hr, _scale(hl, -1.0)))
         if nl_ > 1e-3:
             bk_, nb_ = _norm(_cross(down, lat_))
@@ -3933,44 +3942,51 @@ def _rigid_arms(st, dt):
                 pl_ = getattr(st, "player", None)
                 if sg_ is None and pl_:
                     gu_ = _norm(_v(pl_ + 0x320))[0]
-                    if abs(_dot(gu_, bk_)) > 0.7:  # settle it while flying flat (back to the sky)
+                    hd_ = getattr(st, "head", None)
+                    if abs(_dot(gu_, bk_)) > 0.7:  # flying flat: the back faces the sky
                         sg_ = st.back_sign = 1.0 if _dot(gu_, bk_) > 0 else -1.0
+                    elif hd_ is not None and _finite(hd_) and abs(_dot(hd_, bk_)) > 0.7:  # upright: back from the heading
+                        sg_ = st.back_sign = -1.0 if _dot(hd_, bk_) > 0 else 1.0
                 if sg_ is not None:
                     back_ = _scale(bk_, sg_)
     except Exception:
         back_ = None
-    if bw > e:  # AeroPak: air brake: arms and legs spread out as you slow down
+    if bw > 0.5:  # air brake: arms and legs spread out as you slow down
         eb = bw * bw * (3 - 2 * bw)
         for sd in "lr":
             o_, no_ = _side_out(hl, hr, down, sd)
             if no_ < 1e-3:
                 continue
-            # a skydiver's relaxed spread: upper arms out about 50 deg from the body, elbows bent, forearms
-            # angled back up toward the head
             up_d = _norm(_add(_scale(o_, 0.65), _scale(down, 0.55)))[0]
             # straight arms along that angle, palms turned forward (toward where you're flying)
             _solve_arm(st, hs[sd], (up_d, up_d, up_d, _scale(down, -1.0)), eb * AIRBRAKE_ARMS)
         _rigid_legs(st, C, hl, hr, down, eb, spread=AIRBRAKE_SPREAD)
         return
+    def sm_(x, lo, hi):
+        k_ = min(1.0, max(0.0, (x - lo) / (hi - lo)))
+        return k_ * k_ * (3 - 2 * k_)
+    k_fly = sm_(ps, *POSE_HOVER_TO)
+    k_pin = sm_(ps, *POSE_PIN)
+    front_ = _scale(back_, -1.0) if back_ is not None else None
     for sd in "lr":
         o_, no_ = _side_out(hl, hr, down, sd)
         if no_ < 1e-3:
             continue
-        # AeroPak: a static flight pose: arms out at half the air brake's angle, a little behind the hips,
-        # palms forward and turned slightly in
-        u_ = _norm(_add(_scale(o_, 0.30), _scale(down, 0.70)))[0]
+        # hover: arms down and out, palms forward and a little open
+        u_h = _norm(_add(_scale(o_, HOVER_OUT), _scale(down, 0.78)))[0]
+        p_h = _norm(_add(_scale(front_, 0.85), _scale(o_, HOVER_PALM_OUT)))[0] if front_ is not None else _scale(o_, 1.0)
+        # flight: closer in and a little behind the hips, palms forward and turned slightly in
+        u_f = _norm(_add(_scale(o_, 0.30), _scale(down, 0.70)))[0]
         if back_ is not None:
-            u_ = _norm(_add(u_, _scale(back_, ARM_BACK)))[0]
-        palm_d = _norm(_add(_scale(down, -0.8), _scale(o_, -0.35)))[0]
-        # faster still, they pin in along the sides (palms to the thighs)
-        pk_ = min(1.0, max(0.0, (e - ARM_PIN_FROM) / (1.0 - ARM_PIN_FROM)))
-        pk_ = pk_ * pk_ * (3 - 2 * pk_)
-        if pk_ > 0.0:
-            pin_ = _norm(_add(down, _scale(o_, 0.06)))[0]
-            u_ = _slerp_dir(u_, pin_, pk_)
-            palm_d = _slerp_dir(palm_d, _scale(o_, -1.0), pk_)
-        _solve_arm(st, hs[sd], (u_, u_, u_, palm_d), min(1.0, e * 3.0) * AIRBRAKE_ARMS)
-    _rigid_legs(st, C, hl, hr, down, e)
+            u_f = _norm(_add(u_f, _scale(back_, ARM_BACK)))[0]
+        p_f = _norm(_add(_scale(down, -0.8), _scale(o_, -0.35)))[0]
+        # top speed: pinned along the sides, palms to the thighs
+        u_p = _norm(_add(down, _scale(o_, 0.06)))[0]
+        p_p = _scale(o_, -1.0)
+        u_ = _slerp_dir(_slerp_dir(u_h, u_f, k_fly), u_p, k_pin)
+        palm_d = _slerp_dir(_slerp_dir(p_h, p_f, k_fly), p_p, k_pin)
+        _solve_arm(st, hs[sd], (u_, u_, u_, palm_d), e * POSE_ARMS_W * (1.0 - bw))
+    _rigid_legs(st, C, hl, hr, down, e * sm_(ps, RIGID_SPEED[0], RIGID_SPEED[1]))
     _cape_dump(st)
     if CAPE_TIGHT_ON:
         _tight_cape(st, down, e)
@@ -3978,14 +3994,14 @@ HEAD_TOP = "player01_head_TopSHJnt"
 HEAD_RISE = (3.0, 8.0)     # AeroPak: m/s upward where the head starts to look up, and fully follows the game
 HEAD_HOVER_HS = (6.0, 20.0)  # m/s across where the level head hands back to the flight pose
 HEAD_EASE = 0.3
+HEAD_BEND = 65.0  # degrees the neck and head may bend back from the spine to look at the horizon
 def _level_head(st, dt):
-    """AeroPak: hovering upright, the head looks straight ahead along the body instead of up at the camera;
-    it looks up again only while you climb."""
+    """AeroPak: the face looks at the horizon at every speed (the head's up toward the sky, as far as a neck
+    bends); it looks up only while you climb away from a planet."""
     flying = getattr(st, "want", False) or _flag.get("want")
-    rise, hs_ = getattr(st, "head_rise", 0.0), getattr(st, "head_hs", 0.0)
+    rise = getattr(st, "head_rise", 0.0)
     a_ = min(1.0, max(0.0, (rise - HEAD_RISE[0]) / (HEAD_RISE[1] - HEAD_RISE[0])))
-    b_ = min(1.0, max(0.0, (hs_ - HEAD_HOVER_HS[0]) / (HEAD_HOVER_HS[1] - HEAD_HOVER_HS[0])))
-    tgt = (1.0 - a_) * (1.0 - b_) if flying and jetpack_style() is not False else 0.0
+    tgt = (1.0 - a_) if flying and jetpack_style() is not False else 0.0
     w = getattr(st, "head_w", 0.0)
     w += (tgt - w) * (1.0 - math.exp(-dt / HEAD_EASE))
     st.head_w = w = 0.0 if (tgt == 0.0 and w < 0.01) else w
@@ -4017,14 +4033,25 @@ def _level_head(st, dt):
     if n_ < 1e-3:
         return
     e = w * w * (3 - 2 * w)
+    # the head's up toward the sky (so the face looks at the horizon), at most HEAD_BEND from the spine
+    tdir = spine_up
+    pl_ = getattr(st, "player", None)
+    if pl_:
+        try:
+            gu_, gn_ = _norm(_v(pl_ + 0x320))
+            if gn_ > 0.5:
+                ang_ = math.acos(max(-1.0, min(1.0, _dot(spine_up, gu_))))
+                tdir = _slerp_dir(spine_up, gu_, min(1.0, math.radians(HEAD_BEND) / max(ang_, 1e-4)))
+        except Exception:
+            tdir = spine_up
     neck, head, top = hh
     par = _node_parent(neck)
     PW = _abs_full(par) if par else None
     if PW is None:
         return
-    Wn = _point_joint(st, neck, PW, head, spine_up, e * 0.6)
+    Wn = _point_joint(st, neck, PW, head, tdir, e * 0.6)
     if Wn is not None:
-        _point_joint(st, head, Wn, top, spine_up, e)
+        _point_joint(st, head, Wn, top, tdir, e)
 CAPE_CHAINS = tuple(tuple(f"cape_{c}0_{i}_jnt" for i in range(6)) for c in ("L", "C", "R"))
 CAPE_TIGHT_ON = False  # AeroPak: off: it fought the game's cape physics and glitched in flight
 CAPE_TIGHT = 0.8   # at top speed the cape lies this far toward flat along your back (1 = no flutter at all)
