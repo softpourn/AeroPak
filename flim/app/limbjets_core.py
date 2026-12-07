@@ -3999,6 +3999,23 @@ def _side_out(hl, hr, down, sd):
         return lat_, 0.0
     lat_, n_ = _norm(_add(lat_, _scale(down, -_dot(lat_, down))))
     return (lat_ if sd == "r" else _scale(lat_, -1.0)), n_
+# AeroPak: AeroPull: the right arm reaches out toward what's pulling you, palm toward it, fingers up
+try:
+    _AEROPULL = _mmap.mmap(-1, 64, tagname="IronManFlightAeroPull")
+except Exception:
+    _AEROPULL = None
+AP_ARM_EASE = 0.35
+def _aeropull_dir():
+    if _AEROPULL is None:
+        return None, 0.0
+    try:
+        t_, x_, y_, z_, w_ = _struct.unpack_from("<4dd", _AEROPULL, 0)
+    except Exception:
+        return None, 0.0
+    if not 0.0 <= time.perf_counter() - t_ < 0.5 or w_ <= 0.0:
+        return None, 0.0
+    d_, n_ = _norm([x_, y_, z_])
+    return (d_, min(1.0, w_)) if n_ > 1e-3 and _finite(d_) else (None, 0.0)
 POSE_SP_EASE = 0.8           # AeroPak: seconds the pose's speed lags your real speed (poses glide, never snap)
 POSE_HOVER_TO = (15.0, 140.0)  # m/s: the hover pose gives way to the flight pose across this range
 POSE_PIN = (220.0, 480.0)      # m/s: and the flight pose to arms pinned along the sides across this one
@@ -4084,6 +4101,12 @@ def _rigid_arms(st, dt):
     k_fly = sm_(ps, *POSE_HOVER_TO)
     k_pin = sm_(ps, *POSE_PIN)
     front_ = _scale(back_, -1.0) if back_ is not None else None
+    ap_d, ap_t = _aeropull_dir()
+    apw = getattr(st, "ap_arm_w", 0.0)
+    apw += (ap_t - apw) * (1.0 - math.exp(-dt / AP_ARM_EASE))
+    st.ap_arm_w = apw = 0.0 if (ap_t == 0.0 and apw < 0.01) else apw
+    if ap_d is not None:
+        st.ap_arm_d = ap_d
     for sd in "lr":
         o_, no_ = _side_out(hl, hr, down, sd)
         if no_ < 1e-3:
@@ -4106,6 +4129,12 @@ def _rigid_arms(st, dt):
         fo_ = _slerp_dir(_slerp_dir(f_h, u_f, k_fly), u_p, k_pin)
         fi_ = _slerp_dir(_slerp_dir(g_h, u_f, k_fly), u_p, k_pin)
         palm_d = _slerp_dir(_slerp_dir(p_h, p_f, k_fly), p_p, k_pin)
+        ad_ = getattr(st, "ap_arm_d", None)
+        if sd == "r" and apw > 0.0 and ad_ is not None:
+            sm_a = apw * apw * (3 - 2 * apw)
+            fu_ = _slerp_dir(ad_, _scale(down, -1.0), 0.55)  # fingers tipped up: an open, stopping hand
+            u_, fo_ = _slerp_dir(u_, ad_, sm_a), _slerp_dir(fo_, ad_, sm_a)
+            fi_, palm_d = _slerp_dir(fi_, fu_, sm_a), _slerp_dir(palm_d, ad_, sm_a)
         _solve_arm(st, hs[sd], (u_, fo_, fi_, palm_d), e * POSE_ARMS_W * (1.0 - bw))
     _rigid_legs(st, C, hl, hr, down, e * sm_(ps, RIGID_SPEED[0], RIGID_SPEED[1]))
     _cape_dump(st)

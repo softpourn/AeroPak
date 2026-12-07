@@ -701,6 +701,78 @@ def obstacles():
     except Exception:
         return None
     return t_, [(np.array(vals[4 * i:4 * i + 3]), vals[4 * i + 3]) for i in range(n_)]
+# AeroPak: AeroPull. In space, hold Square (descend) AP_HOLD s while aiming at a planet, the space station's
+# mouth, a freighter's hangar or the Space Anomaly's tunnel: a tractor beam from your hand pulls you in, like the
+# game's tag drag (speed set by the distance left, up to the pulse drive's speed; near the end it halves about every
+# 0.5 s while curving in), and lets go lined up at the entrance at docking speed (or 3 km above a planet at the
+# pulse drive's exit speed), where the station / freighter / anomaly pulls take over. Brake (L2) cancels.
+AP_ON = True
+AP_HOLD = 0.8
+AP_CONE = 8.0          # deg off your view to pick a target (a planet's whole disc counts)
+AP_TAU = 0.72          # s: pull speed = distance left / this (halves every 0.5 s near the end)
+AP_MAX = 66000.0       # m/s: the pulse drive's top speed
+AP_W_UP = 2.0          # 1/s: the speed swells up smoothly (log-space spring, like the warp)
+AP_TURN = math.radians(30.0)  # rad/s it curves you toward the target (the ship's tag drag: 15-25)
+AP_PLANET_ALT = 3000.0  # m above the surface where a planet's pull lets go
+AP_LINEUP = 1500.0     # m out along an entrance's axis: the line-up point before the last stretch
+AP_END = {"planet": 600.0, "station": 140.0, "freighter": 90.0, "anomaly": 140.0}  # m/s when it lets go
+_AEROPULL = mmap.mmap(-1, 64, tagname="IronManFlightAeroPull")
+def aeropull_share(d=None, w=0.0):
+    try:
+        if d is None:
+            _AEROPULL[0:40] = struct.pack("<4dd", time.perf_counter(), 0.0, 0.0, 0.0, 0.0)
+        else:
+            _AEROPULL[0:40] = struct.pack("<4dd", time.perf_counter(), float(d[0]), float(d[1]), float(d[2]), float(w))
+    except Exception:
+        pass
+def aeropull_targets(me):
+    """AeroPak: what AeroPull can take you to from here: dicts with name, kind, aim (world point to aim at),
+    size (m, for the aim cone), pts (waypoints, last = where it lets go), axis (entry direction or None)."""
+    out = []
+    ob = obstacles()
+    if ob is not None:
+        for c, r in ob[1]:
+            cw = me + c
+            dc = float(np.linalg.norm(c))
+            if dc - r < AP_PLANET_ALT * 1.5:
+                continue
+            stop = cw - c / dc * (r + AP_PLANET_ALT)
+            out.append(dict(name="planet", kind="planet", aim=cw, size=r, pts=[stop], axis=None))
+    sf = station()
+    if sf is not None:
+        O_, R_, plug_, rel_ = sf
+        ax = R_[2]  # the mouth faces +z: you go in along -z
+        mouth = O_ + R_.T @ np.array(plug_)
+        catch = mouth + ax * (0.5 * (ST_CATCH[0] + ST_CATCH[1]))
+        out.append(dict(name="the space station", kind="station", aim=mouth, size=300.0,
+                        pts=[mouth + ax * AP_LINEUP, catch], axis=-ax))
+    fr = freighter()
+    if fr is not None:
+        O_, R_, dz_, dy_, xs_ = fr
+        if xs_:
+            x_ = min(xs_, key=lambda x0: abs(float((R_ @ (me - O_))[0]) - x0))
+            door = O_ + R_.T @ np.array([x_, dy_, dz_ + FR_WALL])
+            out.append(dict(name="the freighter's hangar", kind="freighter", aim=door, size=150.0,
+                            pts=[door - R_[2] * AP_LINEUP, door - R_[2] * 25.0], axis=R_[2]))
+    dt_ = dock_tunnel()
+    if dt_ is not None:
+        te_, ax_ = dt_
+        mouth = te_ - ax_ * (0.5 * (DOCK_MOUTH[0] + DOCK_MOUTH[1]))
+        out.append(dict(name="the Space Anomaly", kind="anomaly", aim=mouth, size=400.0,
+                        pts=[te_ - ax_ * (DOCK_MOUTH[1] + AP_LINEUP), mouth], axis=ax_))
+    return out
+def aeropull_pick(me, look):
+    best = None
+    for t in aeropull_targets(me):
+        d = t["aim"] - me
+        n = float(np.linalg.norm(d))
+        if n < 1.0:
+            continue
+        ang = math.degrees(math.acos(max(-1.0, min(1.0, float(look @ d) / n))))
+        cone = max(AP_CONE, math.degrees(math.atan2(t["size"], n)))
+        if ang <= cone and (best is None or ang < best[0]):
+            best = (ang, t)
+    return best[1] if best else None
 ARRIVAL_CONE = math.cos(math.radians(25.0))
 ARRIVAL_MIN_SPEED = 50.0
 def arrival(v):
@@ -1862,6 +1934,7 @@ def main():
     ip_hum_rate_now, ip_pitch_t = 1.0, -9.0
     cruise_spd, cruise_end, cruise_out = 0.0, -CRUISE_COOLDOWN, None
     comet_w = 0.0  # AeroPak: the comet trail / camera pull-back weight
+    ap, ap_hold_t, ap_say = None, None, 0.0  # AeroPak: AeroPull state, when Square went down, next countdown line
     warp_lr = 0.0  # AeroPak: warp speed's rate of change in log space (1/s)
     cruise_fx = 0.0
     cruise_h = None
@@ -3426,6 +3499,86 @@ def main():
                 else:
                     v = v * max(CRUISE_OUT_SPEED / sp_, math.exp(-dt / cruise_out))
             cruise_fx += ((1.0 if cruise else 0.0) - cruise_fx) * ease(dt, 0.2 if cruise else 0.8)
+            # AeroPak: AeroPull
+            if AP_ON and space and on and player and fwd is not None and ap is None and pull is None:
+                if cl < 0:
+                    ap_hold_t = ap_hold_t if ap_hold_t is not None else now
+                    if now - ap_hold_t >= AP_HOLD:
+                        try:
+                            me_ap = rd(player + 0x360)
+                            tg_ = aeropull_pick(me_ap, fwd)
+                        except Exception:
+                            tg_ = None
+                        if tg_ is not None:
+                            cruise, cruise_lvl, ip_auto = False, 0.0, None
+                            ap = dict(t=tg_, i=0, spd=max(float(np.linalg.norm(v)), CRUISE_MIN), lr=0.0, t0=now)
+                            ap_say = now
+                            status(f"AeroPull: {tg_['name']}", "ready")
+                            ap_hold_t = None
+                else:
+                    ap_hold_t = None
+            elif ap is None:
+                ap_hold_t = None
+            if ap is not None and (not space or not on or fin_ < 0 or now - brake_t < BRAKE_TIME or not player):
+                status("AeroPull let go" + (" (braked)" if fin_ < 0 or now - brake_t < BRAKE_TIME else ""))
+                ap = None
+            if ap is not None:
+                try:
+                    me_ap = rd(player + 0x360)
+                    tg_ = next((t for t in aeropull_targets(me_ap) if t["kind"] == ap["t"]["kind"]
+                                and (t["kind"] != "planet" or abs(t["size"] - ap["t"]["size"]) < 0.01 * ap["t"]["size"])),
+                               None)
+                except Exception:
+                    me_ap, tg_ = None, None
+                if tg_ is None or me_ap is None:
+                    status("AeroPull let go (lost the target)")
+                    ap = None
+                else:
+                    ap["t"] = tg_
+                    cruise_lvl, ip_auto = 0.0, None
+                    pts_ = tg_["pts"]
+                    i_ = min(ap["i"], len(pts_) - 1)
+                    if i_ < len(pts_) - 1 and float(np.linalg.norm(pts_[i_] - me_ap)) < max(200.0, ap["spd"] * 1.0):
+                        i_ = ap["i"] = i_ + 1
+                    end_ = AP_END[tg_["kind"]]
+                    last_ = i_ == len(pts_) - 1
+                    to_ = pts_[i_] - me_ap
+                    dist_ = float(np.linalg.norm(to_))
+                    left_ = dist_ + sum(float(np.linalg.norm(pts_[k + 1] - pts_[k])) for k in range(i_, len(pts_) - 1))
+                    want_ = min(AP_MAX, max(end_, left_ / AP_TAU))
+                    if want_ > ap["spd"]:
+                        x_ = math.log(max(1.0, ap["spd"]))
+                        g_ = math.log(want_) - x_
+                        ap["lr"] += (AP_W_UP * AP_W_UP * g_ - 2.0 * AP_W_UP * ap["lr"]) * dt
+                        ap["spd"] = min(want_, math.exp(x_ + max(0.0, ap["lr"]) * dt))
+                    else:
+                        ap["spd"], ap["lr"] = want_, 0.0
+                    sp_ = float(np.linalg.norm(v))
+                    d0_ = v / sp_ if sp_ > 1.0 else fwd
+                    dt_ = to_ / max(dist_, 1e-3)
+                    ang_ = math.acos(max(-1.0, min(1.0, float(d0_ @ dt_))))
+                    if ang_ > 1e-4:
+                        k_ = min(1.0, AP_TURN * dt / ang_) if dist_ > ap["spd"] * 2.0 else min(1.0, 4.0 * dt)
+                        d1_ = d0_ + (dt_ - d0_) * k_
+                        d1_ = d1_ / max(1e-6, float(np.linalg.norm(d1_)))
+                    else:
+                        d1_ = dt_
+                    v = d1_ * ap["spd"]
+                    if now >= ap_say:
+                        ap_say = now + 1.0
+                        eta_ = AP_TAU * math.log(max(1.0, left_ / max(1.0, end_ * AP_TAU))) + 1.0
+                        print(f"AeroPull: {tg_['name']} in {eta_:.0f} s ({left_ / 1000:.1f} km, {ap['spd']:.0f} m/s)",
+                              flush=True)
+                    if last_ and (dist_ < max(15.0, ap["spd"] * dt * 2.0) or ap["spd"] <= end_ * 1.02 and dist_ < end_ * 1.5):
+                        ax_ = tg_["axis"]
+                        v = (ax_ if ax_ is not None else d1_) * end_
+                        status(f"AeroPull: at {tg_['name']}", "ready")
+                        ap = None
+            try:
+                aeropull_share((ap["t"]["aim"] - rd(player + 0x360)) if (ap is not None and player) else None,
+                               1.0 if ap is not None else 0.0)
+            except Exception:
+                aeropull_share(None)
             if not cruise and cruise_fx < 0.01:
                 cruise_fx = 0.0
             if PULL_ON and space and pull is None and player and now >= dock_check:
