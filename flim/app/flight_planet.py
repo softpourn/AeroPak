@@ -95,6 +95,8 @@ SHIP_FEEL = True
 SHIP_ACCEL = {"planet": (250.0, 360.0), "space": (345.0, 1000.0)}  # space: measured on the user's ship +15%
 # m/s^2: letting go of boost in space, the ship sheds the extra speed fast (measured ~1000 m/s^2), not a glide
 SHIP_DROP = {"space": 1100.0}
+SHIP_JERK_TIME = 0.4    # seconds the push takes to build to full (no lurch at the start of a burn)
+_SHIP_PUSH = [0.0]      # the push right now, m/s^2
 SHIP_ARRIVE = 0.35      # seconds: the soft arrival at the throttle's speed (no lurch as you reach it)
 SHIP_OVERSPEED = 0.9    # 1/s: how fast speed above the throttle's (a boost or boom you let go of) bleeds off
 # Heading: the ship's follow is rate-limited and damped, not a snap to the camera. These make the body turn
@@ -1472,13 +1474,18 @@ def fly_step(v, dt, fwd, right, cam_up, up, fw, st, cl, boost, drag_k=1.0, drags
             nv = nv + fwd * ahead * (math.exp(-(BRAKE_DRAG - drag) * dt) - 1.0)
         nv = nv + want * dt
         acc_ = SHIP_ACCEL.get(CUR_ENV) if SHIP_FEEL else None
+        if not (acc_ and fw > 0):
+            _SHIP_PUSH[0] = 0.0
         if acc_ and fw > 0 and CUR_ENV != "water":
             # AeroPak: ship-style speed along your heading: the same top speed as before (thrust / drag),
             # reached at the ship's thrust with a soft arrival, and extra speed bled off at OverspeedBrake
             vt_ = THRUST_FWD * k_ * fw / max(1e-3, drag * drag_k)
             if a0_ < vt_:
-                a1_ = a0_ + min((acc_[1] if boost > 1.01 else acc_[0]) * dt, (vt_ - a0_) * ease(dt, SHIP_ARRIVE))
+                full_ = acc_[1] if boost > 1.01 else acc_[0]
+                _SHIP_PUSH[0] = min(full_, _SHIP_PUSH[0] + full_ * dt / SHIP_JERK_TIME)
+                a1_ = a0_ + min(_SHIP_PUSH[0] * dt, (vt_ - a0_) * ease(dt, SHIP_ARRIVE))
             else:
+                _SHIP_PUSH[0] = 0.0
                 a1_ = vt_ + (a0_ - vt_) * math.exp(-SHIP_OVERSPEED * drag_k * dt)
                 drop_ = SHIP_DROP.get(CUR_ENV)
                 if drop_:
