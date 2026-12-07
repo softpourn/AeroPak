@@ -898,7 +898,26 @@ def aeropull_pick(me, look, cone=None):
             key_ = (0 if t["kind"] != "planet" else 1, ang)
             if best is None or key_ < best[0]:
                 best = (key_, t)
+    if best is not None and best[1]["kind"] == "planet":
+        return planet_spot(best[1], me, look)
     return best[1] if best else None
+def planet_spot(t, me, look):
+    """AeroPak: a planet pull goes to the spot under your crosshair (an outpost, a base, anything you point at),
+    not the nearest point of the planet. Aimed past the edge, the nearest point of the edge."""
+    c = t["aim"] - me
+    r = float(t["size"])
+    tca = float(look @ c)
+    d2 = float(c @ c) - tca * tca
+    if tca > 0.0 and d2 <= r * r:
+        hit = me + look * (tca - math.sqrt(max(0.0, r * r - d2)))
+    else:
+        q = me + look * max(0.0, tca) - t["aim"]
+        hit = t["aim"] + q / max(1e-6, float(np.linalg.norm(q))) * r
+    return spot_target(t, hit)
+def spot_target(t, spot):
+    n = (spot - t["aim"]) / max(1e-6, float(np.linalg.norm(spot - t["aim"])))
+    return dict(t, spot=spot, aim=spot, look=t.get("look", t["aim"]), pts=[spot + n * AP_PLANET_ALT],
+                name="that spot on the planet")
 ARRIVAL_CONE = math.cos(math.radians(25.0))
 ARRIVAL_MIN_SPEED = 50.0
 def arrival(v):
@@ -3741,6 +3760,8 @@ def main():
                     status("AeroPull let go (lost the target)")
                     ap = None
                 else:
+                    if ap["t"].get("spot") is not None and tg_["kind"] == "planet":
+                        tg_ = spot_target(tg_, ap["t"]["spot"])
                     n_old_, n_new_ = len(ap["t"]["pts"]), len(tg_["pts"])
                     if n_new_ != n_old_:  # AeroPak: the path changed shape (around the station): keep the place from the end
                         ap["i"] = max(0, n_new_ - (n_old_ - ap["i"]))
@@ -4108,7 +4129,7 @@ def main():
                     pull["dir"] = pd_
             # AeroPak: a graceful landing (Square held near the ground or a planet)
             if landing and on:
-                if fw > 0.05 or cl > 0:
+                if (fw > 0.05 or cl > 0) and ap is None:  # AeroPak: thrust during a pull doesn't call it off
                     landing = False
                     status("landing called off")
                 elif space:
