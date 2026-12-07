@@ -45,7 +45,7 @@ DEFAULTS = {
     # AeroPak: flight profiles, picked by where you are (auto = no: [flight]'s values everywhere)
     "profiles": dict(auto="yes"),
     "planet": dict(default_speed=36.0, top_speed=126.0, boost=1.77, acceleration=1.2, coast_time=8.0),
-    "space": dict(default_speed=40.0, top_speed=109.0, boost=10.6, acceleration=1.5),
+    "space": dict(default_speed=40.0, top_speed=119.0, boost=7.7, acceleration=1.0),
     "water": dict(default_speed=8.0, top_speed=19.0, boost=1.5, acceleration=3.0, coast_time=4.0),
     "camera": dict(recenter_delay=5.0, speed_effects="yes", motion_blur="yes", effects_strength=1.0,
                    camera_kicks="yes", level_camera="yes"),

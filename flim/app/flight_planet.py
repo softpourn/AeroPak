@@ -92,7 +92,9 @@ TURN_GRIP = 9.0       # AeroPak: how quickly your motion follows a turn (was 4: 
 # then +15%) push hard at a fixed thrust until near top speed and ease into it, and bleed extra speed off
 # gently (OverspeedBrake) instead of FLIM's slow exponential creep. m/s^2: (thrust, boost thrust) per place.
 SHIP_FEEL = True
-SHIP_ACCEL = {"planet": (170.0, 360.0), "space": (170.0, 900.0)}
+SHIP_ACCEL = {"planet": (250.0, 360.0), "space": (345.0, 1000.0)}  # space: measured on the user's ship +15%
+# m/s^2: letting go of boost in space, the ship sheds the extra speed fast (measured ~1000 m/s^2), not a glide
+SHIP_DROP = {"space": 1100.0}
 SHIP_ARRIVE = 0.35      # seconds: the soft arrival at the throttle's speed (no lurch as you reach it)
 SHIP_OVERSPEED = 0.9    # 1/s: how fast speed above the throttle's (a boost or boom you let go of) bleeds off
 # Heading: the ship's follow is rate-limited and damped, not a snap to the camera. These make the body turn
@@ -1443,6 +1445,9 @@ def fly_step(v, dt, fwd, right, cam_up, up, fw, st, cl, boost, drag_k=1.0, drags
                 a1_ = a0_ + min((acc_[1] if boost > 1.01 else acc_[0]) * dt, (vt_ - a0_) * ease(dt, SHIP_ARRIVE))
             else:
                 a1_ = vt_ + (a0_ - vt_) * math.exp(-SHIP_OVERSPEED * drag_k * dt)
+                drop_ = SHIP_DROP.get(CUR_ENV)
+                if drop_:
+                    a1_ = min(a1_, max(vt_, a0_ - drop_ * drag_k * dt))
             nv = nv + fwd * (a1_ - float(np.dot(nv, fwd)))
         if side_level and fw == 0 and st:
             sv_ = float(np.dot(nv, right))
