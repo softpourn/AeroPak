@@ -2383,6 +2383,12 @@ SPACE_GROUND = None
 SPACE_LOOK_PIN = None
 SPACE_TSJE_HOVER = 3.0
 SPACE_FLY_IN, SPACE_FLY_OUT = 0.2, 0.35
+# AeroPak: in space the lean follows your smoothed forward speed (like the arms' speed stages), not the
+# thrust key: upright at a hover, easing to nearly flat as you speed up, and back as you slow
+SPACE_LEAN_SP = (15.0, 220.0)   # m/s forward where the lean starts, and where it's full
+SPACE_LEAN_EASE = 0.8           # s: the forward speed it reads lags your real speed (same as POSE_SP_EASE)
+SPACE_LEAN_TC = 0.6             # s: the lean's own critically damped ease on top
+SPACE_LEAN_MAX = 80.0           # deg from upright at full speed (planet flight is 88)
 PARAMS = 0x8C0
 F16 = ctypes.c_float * 16
 def _v(a, n=3):
@@ -2646,7 +2652,7 @@ SPACE_EXTRA_EASE = 0.2
 SPACE_EXTRA_RANGE = (-15.0, 70.0)
 SPINE_PLANET_PITCH = -12.0
 SPACE_LINE_SERVO = True
-SPACE_LINE_TARGET = (12.0, 56.0)
+SPACE_LINE_TARGET = (12.0, 78.0)  # AeroPak: nearly flat at full speed, like planet flight (was 56)
 SPACE_LINE_GAIN = 1.5
 SPACE_LINE_MAX = 85.0
 def _drawn_body_line(st):
@@ -3017,7 +3023,16 @@ def pose(st, comp, flying):
         kfi, ksi = kd(0x57) - kd(0x53), kd(0x44) - kd(0x41)
         if kfi > 0 and _pad_read()[1] & THROTTLE_AHEAD_BIT:
             ksi = 0
-        st.sp_fly, st.sp_fly_v = _sp_fly_step(getattr(st, "sp_fly", 0.0), getattr(st, "sp_fly_v", 0.0), kfi > 0, dt)
+        if space_q and flying:
+            vfs_ = getattr(st, "sp_vf", 0.0)
+            vfs_ += (max(0.0, _dot(vel, fwd)) - vfs_) * (1.0 - math.exp(-dt / SPACE_LEAN_EASE))
+            st.sp_vf = vfs_
+            x_, v_ = _cd(getattr(st, "sp_fly", 0.0), getattr(st, "sp_fly_v", 0.0),
+                         _smoothstep(vfs_, *SPACE_LEAN_SP), SPACE_LEAN_TC, dt)
+            st.sp_fly, st.sp_fly_v = min(1.0, max(0.0, x_)), v_
+        else:
+            st.sp_vf = 0.0
+            st.sp_fly, st.sp_fly_v = _sp_fly_step(getattr(st, "sp_fly", 0.0), getattr(st, "sp_fly_v", 0.0), kfi > 0, dt)
         lx, ly = -_dot(vel, right), _dot(vel, fwd)
         if kfi or ksi:
             dx, dy = float(ksi), float(kfi)
@@ -3107,7 +3122,18 @@ def pose(st, comp, flying):
         de = (pe - pe0) * (1 - math.exp(-dt / tc_e))
         de = max(-PATH_ELEV_RATE * dt, min(PATH_ELEV_RATE * dt, de))
         st.path_elev = pe0 + de
-        if kf > 0:
+        if sup is not None:
+            # AeroPak: space: upright pose for climbing / strafing / hovering, then the speed lean on top
+            if ks:
+                P = STRAFE_PITCH
+            elif kv > 0:
+                P = CLIMB_PITCH
+            elif kv < 0:
+                P = DESCEND_PITCH
+            else:
+                P = -VERT_MAX * 0.5 * math.tanh(vu / VERT_SPEED) + IDLE_PITCH * (1.0 - getattr(st, "arms", 0.0))
+            P += (SPACE_LEAN_MAX - P) * getattr(st, "sp_fly", 0.0)
+        elif kf > 0:
             P = INPUT_FWD + (FWD_MAX - INPUT_FWD) * math.tanh(math.hypot(hs, min(vu, 0.0)) / FWD_SPEED)
             P = _quarter_lean(P, getattr(st, "q_w", 0.0), getattr(st, "q_x", 0.0))
             P -= INPUT_VERT * kv
@@ -3126,7 +3152,7 @@ def pose(st, comp, flying):
         else:
             P = FWD_MAX * math.tanh(max(vf, 0.0) / FWD_SPEED) - BACK_MAX * math.tanh(max(-vf, 0.0) / BACK_SPEED)
             P -= VERT_MAX * 0.5 * math.tanh(vu / VERT_SPEED)
-        if not kf and not ks:
+        if not kf and not ks and sup is None:
             idl = 1.0 - getattr(st, "arms", 0.0)
             P += IDLE_PITCH * idl
             nr = getattr(st, "near_rdy", 0.0)
