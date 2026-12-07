@@ -988,10 +988,27 @@ def aeropull_guard(on):
         except Exception:
             pass
         del _ap_guard[slot]
-def aeropull_pick(me, look, cone=None):
+# AeroPak: the gravity tool on a planet: pull to what the HUD has identified (bases, outposts, points of interest),
+# in an arc up over the ground, then land there. On foot, L2 + Cross lifts you into flight for it.
+AP_PLANET_RANGE = 30000.0  # m
+AP_PLANET_MIN = 30.0
+AP_PLANET_HOVER = 40.0     # m above the marker where the pull ends and the landing takes over
+AP_ARC = (150.0, 0.2)      # the arc's top: at least this high, or this fraction of the distance
+AP_MAX_PLANET = 350.0      # m/s
+def planet_marker_targets(me, up):
+    out = []
+    for nm, w in hud_markers():
+        d = float(np.linalg.norm(w - me))
+        if not AP_PLANET_MIN < d < AP_PLANET_RANGE:
+            continue
+        stop = w + up * AP_PLANET_HOVER
+        mid = (me + stop) * 0.5 + up * max(AP_ARC[0], AP_ARC[1] * d)
+        out.append(dict(name=nm, kind="marker", aim=w, size=60.0, pts=[mid, stop], axis=None, planet=True))
+    return out
+def aeropull_pick(me, look, cone=None, up=None):
     cone0 = AP_CONE if cone is None else cone
     best = None
-    for t in aeropull_targets(me):
+    for t in (planet_marker_targets(me, up) if up is not None else aeropull_targets(me)):
         d = t.get("look", t["aim"]) - me
         n = float(np.linalg.norm(d))
         if n < 1.0:
@@ -1023,6 +1040,16 @@ def spot_target(t, spot):
     n = (spot - t["aim"]) / max(1e-6, float(np.linalg.norm(spot - t["aim"])))
     return dict(t, spot=spot, aim=spot, look=t.get("look", t["aim"]), pts=[spot + n * AP_PLANET_ALT],
                 name="that spot on the planet")
+# AeroPak: the gravity tool's ground launch: hovering on a planet, hold Cross aimed at the ground to charge, let go
+# and you're flung straight up and out of the atmosphere into space flight. Brake (L2 / stick back) stops it.
+LAUNCH_ON = True
+LAUNCH_LOOK = math.sin(math.radians(40.0))  # aimed at least this far down
+LAUNCH_HOVER = 25.0     # m/s: only from a hover
+LAUNCH_CHARGE = 0.8     # s held before it's ready
+LAUNCH_V0 = 80.0        # m/s off the ground
+LAUNCH_ACC = 450.0      # m/s per s
+LAUNCH_SPEED = 1600.0   # m/s at most
+LAUNCH_MAX_T = 30.0     # s: gives up if space never comes
 ARRIVAL_CONE = math.cos(math.radians(25.0))
 ARRIVAL_MIN_SPEED = 50.0
 def arrival(v):
@@ -2191,6 +2218,8 @@ def main():
     auto_land = False  # AeroPak: the landing a planet pull ends in: lands you by itself (thrust can't call it off)
     fly_hold_t, ap_beacon, ap_btn_was = None, None, False  # AeroPak: R2 hold start, placed beacon, Cross last loop
     ap, ap_hold_t, ap_say = None, None, 0.0  # AeroPak: AeroPull state, when fire went down, next countdown line
+    ap_pending, foot_ap_was = None, False  # AeroPak: an on-foot pull waiting for the take-off; L2 + Cross last loop
+    launch, launch_c, launch_bz = None, None, 0.0  # AeroPak: the ground launch: running, charging since, next rumble
     warp_lr = 0.0  # AeroPak: warp speed's rate of change in log space (1/s)
     cruise_fx = 0.0
     cruise_h = None
@@ -2829,6 +2858,23 @@ def main():
             else:
                 fly_hold_t = now
         fly_hold_lock = sq_
+        # AeroPak: on foot, L2 + Cross aimed at something the HUD has identified lifts you off and pulls you there
+        foot_ap_ = bool(not on and AP_ON and fg and dock is None and PAD.enabled and PAD.active and player
+                        and PAD._val(PAD.cfg.get("throttle_down") or ()) > 0.5
+                        and PAD._val(PAD.cfg.get("aeropull") or ()) > 0.5)
+        if foot_ap_ and not foot_ap_was and not f8:
+            try:
+                lk_f_, _ = view_dir()
+                tg_f_ = aeropull_pick(rd(player + 0x360), unit(np.asarray(lk_f_, dtype=float)), AP_PRESS_CONE,
+                                      unit(rd(player + PLAYER_ORIENT)))
+            except Exception:
+                tg_f_ = None
+            if tg_f_ is not None:
+                ap_pending, f8 = tg_f_, True
+                status(f"gravity tool: lifting you to {tg_f_['name']}", "ready")
+            else:
+                status("gravity tool: nothing identified in your sights")
+        foot_ap_was = foot_ap_
         if f8 or tapped:
             if not on and refinder.cands and not addresses_ok():
                 m_ = refinder.match()
@@ -3808,11 +3854,22 @@ def main():
             btn_ = on and aeropull_btn()
             press_ = btn_ and not ap_btn_was
             ap_btn_was = btn_
-            if AP_ON and space and on and player and fwd is not None and pull is None:
+            if ap is None and ap_pending is not None and on and player and now - on_since > 0.3:
+                tg_ = ap_pending  # AeroPak: the on-foot pull, now that you're up
+                ap_pending, cruise, cruise_lvl, ip_auto = None, False, 0.0, None
+                ap = dict(t=tg_, i=0, spd=max(float(np.linalg.norm(v)), CRUISE_MIN), lr=0.0, t0=now, planet=not space)
+                ap_say = now
+                status(f"AeroPull: pulling you to {tg_['name']}", "ready")
+            elif not on:
+                ap_pending = None
+            ld_aim_ = bool(LAUNCH_ON and on and not space and not water and fwd is not None and up is not None
+                           and float(np.dot(fwd, up)) < -LAUNCH_LOOK and float(np.linalg.norm(v)) < LAUNCH_HOVER)
+            if AP_ON and on and player and fwd is not None and pull is None and (space or not water) and launch is None:
+                ap_up_ = None if space else up
                 if now >= ap_sight_t and ap is None:
                     ap_sight_t = now + AP_SIGHT_EVERY
                     try:
-                        ap_sight = aeropull_pick(rd(player + 0x360), fwd)
+                        ap_sight = aeropull_pick(rd(player + 0x360), fwd, None, ap_up_)
                     except Exception:
                         ap_sight = None
                     if ap_sight is not None and (ap_seen is None or ap_seen != ap_sight["name"]):
@@ -3824,7 +3881,7 @@ def main():
                     ap_seen = ap_sight["name"] if ap_sight is not None else None
                 if press_ and ap is None and ap_sight is None:
                     try:  # AeroPak: a fresh, more forgiving look at the moment you press
-                        ap_sight = aeropull_pick(rd(player + 0x360), fwd, AP_PRESS_CONE)
+                        ap_sight = aeropull_pick(rd(player + 0x360), fwd, AP_PRESS_CONE, ap_up_)
                     except Exception:
                         ap_sight = None
                 if press_ and ap is not None:
@@ -3833,7 +3890,8 @@ def main():
                 elif press_ and ap_beacon is not None and (ap_sight is None or ap_sight["name"] == ap_beacon["name"]):
                     tg_ = ap_beacon
                     cruise, cruise_lvl, ip_auto = False, 0.0, None
-                    ap = dict(t=tg_, i=0, spd=max(float(np.linalg.norm(v)), CRUISE_MIN), lr=0.0, t0=now)
+                    ap = dict(t=tg_, i=0, spd=max(float(np.linalg.norm(v)), CRUISE_MIN), lr=0.0, t0=now,
+                              planet=bool(tg_.get("planet")))
                     ap_say, ap_beacon = now, None
                     landing = auto_land = tg_["kind"] == "planet"  # AeroPak: a pull to a planet ends as a landing on it
                     status(f"AeroPull: pulling you to {tg_['name']}", "ready")
@@ -3841,7 +3899,8 @@ def main():
                     ap_beacon = ap_sight
                     TAG_UNTIL[0] = now + 0.25  # AeroPak: the game's own tag marks it
                     status(f"AeroPull beacon on {ap_beacon['name']}: press Cross again to be pulled there", "speed_up")
-                BLAST[0] = bool(btn_ and ap is None and ap_sight is None and ap_beacon is None)
+                BLAST[0] = bool(btn_ and ap is None and ap_sight is None and ap_beacon is None and launch_c is None
+                                and not ld_aim_)
                 if BLAST[0] and press_ and not ap_told:
                     ap_told = True
                     print("blaster (nothing to pull in your sights)", flush=True)
@@ -3849,18 +3908,18 @@ def main():
                     ap_told = False
             else:
                 ap_sight, ap_seen = (ap_sight if ap is not None else None), None
-                BLAST[0] = bool(btn_)  # on a planet Cross is just the blaster
-                if not on or not space:
+                BLAST[0] = bool(btn_ and launch_c is None and not ld_aim_)
+                if not on or (ap_beacon is not None and bool(ap_beacon.get("planet")) == space):
                     ap_beacon = None
             aeropull_guard(ap is not None or ap_sight is not None)
-            if ap is not None and (not space or not on or fin_ < 0 or now - brake_t < BRAKE_TIME or not player):
+            if ap is not None and ((space if ap.get("planet") else not space) or not on or fin_ < 0 or now - brake_t < BRAKE_TIME or not player):
                 status("AeroPull let go" + (" (braked)" if fin_ < 0 or now - brake_t < BRAKE_TIME else ""))
                 ap = None
                 landing = False  # AeroPak: braking out of a pull calls off the landing too (no restart every frame)
             if ap is not None:
                 try:
                     me_ap = rd(player + 0x360)
-                    tg_ = next((t for t in aeropull_targets(me_ap, True) if t["kind"] == ap["t"]["kind"]
+                    tg_ = ap["t"] if ap.get("planet") else next((t for t in aeropull_targets(me_ap, True) if t["kind"] == ap["t"]["kind"]
                                 and (t["kind"] != "planet" or abs(t["size"] - ap["t"]["size"]) < 0.01 * ap["t"]["size"])
                                 and (t["kind"] != "marker" or t["name"] == ap["t"]["name"])),
                                None)
@@ -3886,7 +3945,7 @@ def main():
                     to_ = pts_[i_] - me_ap
                     dist_ = float(np.linalg.norm(to_))
                     left_ = dist_ + sum(float(np.linalg.norm(pts_[k + 1] - pts_[k])) for k in range(i_, len(pts_) - 1))
-                    want_ = min(AP_MAX, max(end_, left_ / AP_TAU))
+                    want_ = min(AP_MAX_PLANET if ap.get("planet") else AP_MAX, max(end_, left_ / AP_TAU))
                     if want_ > ap["spd"]:
                         x_ = math.log(max(1.0, ap["spd"]))
                         g_ = math.log(want_) - x_
@@ -3930,6 +3989,8 @@ def main():
                         ax_ = tg_["axis"]
                         v = (ax_ if ax_ is not None else d1_) * end_
                         status(f"AeroPull: at {tg_['name']}", "ready")
+                        if ap.get("planet"):
+                            landing = auto_land = True  # AeroPak: on a planet the pull ends in a landing there
                         ap = None
             try:
                 tgt_ = ap["t"] if ap is not None else ap_beacon  # AeroPak: the hand reaches for the beacon too
@@ -4237,6 +4298,44 @@ def main():
                         status("inside the Space Anomaly: the pull lets you go", "ready")
                 if pull is not None and pd_ is not None:
                     pull["dir"] = pd_
+            # AeroPak: the ground launch (charge with Cross aimed down at a hover, let go to fly up into space)
+            if LAUNCH_ON and on and not space and not water and ap is None and launch is None and player:
+                aim_dn_ = fwd is not None and up is not None and float(np.dot(fwd, up)) < -LAUNCH_LOOK
+                if btn_ and aim_dn_ and (launch_c is not None or (press_ and float(np.linalg.norm(v)) < LAUNCH_HOVER
+                                                                  and ap_sight is None)):
+                    if launch_c is None:
+                        launch_c, launch_bz = now, now
+                        status("gravity tool: charging (let go to launch)", "speed_up")
+                    k_l_ = min(1.0, (now - launch_c) / LAUNCH_CHARGE)
+                    if now >= launch_bz:
+                        launch_bz = now + 0.12
+                        try:
+                            PAD.buzz(0.1 + 0.5 * k_l_, 0.4 * k_l_, 0.1, now)
+                        except Exception:
+                            pass
+                elif launch_c is not None:
+                    if not btn_ and now - launch_c >= LAUNCH_CHARGE:
+                        launch = dict(t=now)
+                        landing = False
+                        status("gravity tool: LAUNCH", "speed_up")
+                        try:
+                            PAD.buzz(0.9, 0.9, 0.35, now)
+                        except Exception:
+                            pass
+                    elif not btn_:
+                        status("gravity tool: not charged long enough")
+                    launch_c = None
+            else:
+                launch_c = None
+            if launch is not None:
+                if space:
+                    status("gravity tool: out of the atmosphere", "ready")
+                    launch = None
+                elif not on or fin_ < 0 or now - brake_t < BRAKE_TIME or now - launch["t"] > LAUNCH_MAX_T or up is None:
+                    status("gravity tool: launch stopped")
+                    launch = None
+                else:
+                    v = up * min(LAUNCH_SPEED, LAUNCH_V0 + LAUNCH_ACC * (now - launch["t"]))
             # AeroPak: a graceful landing (Square held near the ground or a planet)
             if not landing:
                 auto_land = False
@@ -4463,7 +4562,8 @@ def main():
         thr_fl_ = ((8 if space else 0) | (16 if cruise else 0) | (64 if suspended else 0)
                    | (256 if on and skimming else 0)
                    | (32 if on and (ip_charge or (down("SHIFT") and not cruise and fw > 0)) else 0)  # AeroPak: charging: lean in
-                   | (512 if on and (ap is not None or cruise or pull is not None or (speed_frac > 1.05 and not landing)) else 0)
+                   | (512 if on and (ap is not None or launch is not None or cruise or pull is not None
+                                      or (speed_frac > 1.05 and not landing)) else 0)
                    | (1024 if on and ap is not None else 0))  # AeroPak: flight pose
         if on and THROTTLE_MODE:
             if reversing:
