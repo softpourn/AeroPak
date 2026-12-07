@@ -2540,7 +2540,7 @@ def main():
             gated=on and THROTTLE_MODE and not (space or cruise) and (reversing or fin_ < 0 or throttle <= SONIC_GATE),
             refused=on and now - boom.refused_t < SONIC_REFUSED_SHOW,
             **(dict(zip(("eta", "eta_dist"), arrival(v))) if on and space else {}))
-        cwant_ = (on, bool(on and PAD.steering() and ROUTE.src == "pad"))
+        cwant_ = (on, bool(on and PAD.steering() and ROUTE.src == "pad" and ap is None))  # AeroPak: free look while pulled
         if cwant_ != center_on and shoulder.ok():
             center_on = cwant_
             # AeroPak: steering with the left stick, the camera swings back behind you like a ship's
