@@ -2187,7 +2187,7 @@ def main():
     speed_frac = 0.0  # AeroPak: speed / top speed (the hands' stardust reads it)
     ap_sight, ap_sight_t, ap_seen, ap_told = None, 0.0, None, False  # AeroPak: pull target in your sights
     appr_t, appr_bodies, appr_say = 0.0, [], None  # AeroPak: approach slowdown
-    fly_hold_lock, landing = False, False  # AeroPak: Square held: take-off / landing
+    fly_hold_lock, landing = False, False  # AeroPak: Square down last loop; take-off / landing
     auto_land = False  # AeroPak: the landing a planet pull ends in: lands you by itself (thrust can't call it off)
     fly_hold_t, ap_beacon, ap_btn_was = None, None, False  # AeroPak: R2 hold start, placed beacon, Cross last loop
     ap, ap_hold_t, ap_say = None, None, 0.0  # AeroPak: AeroPull state, when fire went down, next countdown line
@@ -2806,13 +2806,14 @@ def main():
         pad_tap = PAD.take_tap()
         if pad_tap and not tapped and dock is None and on:  # AeroPak: double-tap Circle only stops flying
             taps.tap_gap, tapped = pad_tap, True
-        # AeroPak: hold Square to take off, hold it again to land / stop flying
+        # AeroPak: double-tap Square to take off, double-tap it again to land / stop flying
         fh_ = PAD.cfg.get("fly_hold") or ()
-        if fg and dock is None and PAD.enabled and PAD.active and fh_ and PAD._val(fh_) > 0.5:
-            if not fly_hold_lock:
-                fly_hold_t = fly_hold_t if fly_hold_t is not None else now
-                if now - fly_hold_t >= FLY_HOLD_TIME and not tapped and not f8:
-                    fly_hold_t, fly_hold_lock = None, True
+        sq_ = bool(fg and dock is None and PAD.enabled and PAD.active and fh_ and PAD._val(fh_) > 0.5)
+        if sq_ and not fly_hold_lock:  # a press
+            if (fly_hold_t is not None and now - fly_hold_t < PAD.cfg.get("double_tap_window", 0.35)
+                    and not tapped and not f8):
+                fly_hold_t = None
+                if True:
                     alt_ = planet_alt()
                     if not on or landing:
                         f8 = True  # take off (or, held again while landing, drop now)
@@ -2825,8 +2826,9 @@ def main():
                         status("landing on the planet below", "speed_down")
                     else:
                         f8 = True  # high up: drop out of the sky
-        else:
-            fly_hold_t, fly_hold_lock = None, False
+            else:
+                fly_hold_t = now
+        fly_hold_lock = sq_
         if f8 or tapped:
             if not on and refinder.cands and not addresses_ok():
                 m_ = refinder.match()

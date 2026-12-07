@@ -201,7 +201,7 @@ PAD_NAMES = set(BUTTONS) | {"LT", "RT"}
 PAD_DEFAULTS = dict(
     enabled="yes",
     fly_toggle="none", # AeroPak: no double-tap: hold Square to take off and land
-    fly_hold="X",      # AeroPak: hold Square to take off / land
+    fly_hold="X",      # AeroPak: double-tap Square to take off / land
     aeropull="A",      # AeroPak: Cross = AeroPull (beacon, then pull) on a noncombatant, the blaster otherwise
     climb="Y",         # AeroPak: Triangle up, Circle down
     descend="B",
