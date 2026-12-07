@@ -509,6 +509,23 @@ class HazardFx:
             pat = _st.pack("<" + "".join(k for _, k in self.US_FIELDS), *vals)
             hits = list(speedfx._scan(pm.process_handle, pat))  # skips regions it can't read (pymem's timed out)
             found = [h + 20 for h in hits]
+            hz_ = vals[5]
+            if hz_ != 0.0 and len(found) < 3:
+                # a flight script stopped mid-flight leaves the option at 0: find those copies too, and put the
+                # player's own value back
+                vals0_ = list(vals)
+                vals0_[5] = 0.0
+                pat0_ = _st.pack("<" + "".join(k for _, k in self.US_FIELDS), *vals0_)
+                stale_ = [h + 20 for h in speedfx._scan(pm.process_handle, pat0_)]
+                for a_ in stale_:
+                    try:
+                        pm.write_float(a_, hz_)
+                    except Exception:
+                        pass
+                if stale_:
+                    print(f"hazard screen effects: put your setting back on {len(stale_)} cop"
+                          f"{'y' if len(stale_) == 1 else 'ies'} a stopped flight left at 0", flush=True)
+                found += stale_
             self.addrs = self.addrs + found
             print(f"hazard screen effects: found the game's option ({len(found)} cop{'y' if len(found) == 1 else 'ies'})"
                   + ("" if found else "; only the UI strength is turned down in flight"), flush=True)
@@ -1879,6 +1896,12 @@ def main():
     fg_since = 0.0
     crawl = CrawlWatch()
     stalled = False
+    try:
+        n_stale_ = speedfx.reset_stale(pm, BASE)
+        if n_stale_:
+            print(f"camera: put back {n_stale_} value(s) a stopped flight left behind", flush=True)
+    except Exception:
+        pass
     shoulder = ShoulderCam()
     if shoulder.ok():
         if lookcam.apply(pm, shoulder.base, shoulder.side):

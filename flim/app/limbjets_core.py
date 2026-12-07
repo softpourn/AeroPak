@@ -3159,6 +3159,16 @@ def pose(st, comp, flying):
                 P = max(P, PITCH_UP) + (PITCH_UP - max(P, PITCH_UP)) * -nb
         else:
             st.nose_a = st.nose_b = 0.0
+        if LEAN_DIAG and flying:
+            # AeroPak: what the lean is made of, 5 times a second, to find a teeter
+            tn_ = time.perf_counter()
+            if tn_ - getattr(st, "lean_diag_t", 0.0) > 0.2:
+                st.lean_diag_t = tn_
+                fl_ = thr_k_[4] if thr_k_ is not None else -1
+                log.info(f"lean: P {P:5.1f} kf {kf} ks {ks} kv {kv} vf {vf:6.1f} vu {vu:6.1f} path {st.path_elev:5.1f} "
+                         f"view {getattr(st, 'view_elev', 0.0):5.1f} nose {getattr(st, 'nose_b', 0.0):5.2f} flags {fl_} "
+                         f"dive {getattr(st, 'dive', 0.0):.2f} flare {getattr(st, 'flare', 0.0):.2f} "
+                         f"lean {getattr(st, 'lean', 0.0):5.1f} q {getattr(st, 'q_w', 0.0):.2f}")
         st.flip = kf > 0 and P >= (NOSE_UNFLIP_P if getattr(st, "flip", False) else NOSE_FLIP_P)
         if getattr(st, "in_water", False):
             P = min(P, WATER_PITCH_MAX)
@@ -4078,6 +4088,7 @@ def _point_joint(st, j, PW, child, tdir, w):
     _set_local(j, ctypes.addressof(out))
     last[j] = list(out)
     return W2
+LEAN_DIAG = True  # AeroPak: log the lean's parts (temporary, to find the teeter)
 BRAKE_PITCH_MAX = 72.0  # AeroPak: the most you lean forward while braking (90 = flat; above = head down)
 TURN_ARM_ACC = 25.0     # sideways acceleration (m/s^2) at which the inside arm is fully out in a turn
 TURN_ARM_OUT = 0.55

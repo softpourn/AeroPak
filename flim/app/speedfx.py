@@ -45,6 +45,7 @@ LEVEL_FIELDS = ((CAM + 0x80, 0.0),    # OffsetY: the look point's height (game -
                 (CAM + 0x28, 0.0),    # BackSlopeRotationAdjust (game -1.8)
                 (CAM + 0xCC, 0.0),    # UpSlopeAdjust (game -1.35)
                 (CAM + 0xF0, 0.0))    # VertRotationOffset (game 1)
+LEVEL_STOCK = (-0.6, -1.8, -1.8, -1.35, 1.0)  # the game's own values, same order
 START_OK_FOV = (-31.0, CAP_FOV + 5.0)
 class SpeedFX:
     def __init__(self):
@@ -198,6 +199,18 @@ class SpeedFX:
         if q != self.written:
             self.written = q
             self._write(*q)
+    def reset_stale(self, pm, base):
+        """AeroPak: a flight script that was stopped mid-flight leaves the level camera's values (and the speed
+        pull-back) in the game; put the game's own back before anything checks them."""
+        n_ = 0
+        try:
+            for (a, lv), stock in zip(LEVEL_FIELDS, LEVEL_STOCK):
+                if abs(pm.read_float(base + a) - lv) < 1e-4 and abs(lv - stock) > 1e-4:
+                    pm.write_float(base + a, stock)
+                    n_ += 1
+        except Exception:
+            pass
+        return n_
     def level_cam(self, on):
         """AeroPak: flatten the airborne camera while flying (on), the game's own values back (off)."""
         on = bool(on) and LEVEL_CAM and self.ok
@@ -274,6 +287,7 @@ _fx = SpeedFX()
 start, update, restore = _fx.start, _fx.update, _fx.restore
 update_speed = _fx.update_speed
 level_cam = _fx.level_cam
+reset_stale = _fx.reset_stale
 punch = _fx.punch
 def set_effects(on):
     _fx.set_effects(on)
