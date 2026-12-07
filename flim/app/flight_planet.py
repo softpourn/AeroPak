@@ -815,7 +815,7 @@ AP_TURN = math.radians(30.0)  # rad/s it curves you toward the target (the ship'
 AP_PLANET_ALT = 3000.0  # m above the surface where a planet's pull lets go
 AP_AROUND = 2200.0     # m out to the side when the entrance is on the far side
 AP_LINEUP = 1500.0     # m out along an entrance's axis: the line-up point before the last stretch
-AP_END = {"planet": 600.0, "station": 25.0, "freighter": 12.0, "anomaly": 25.0, "marker": 20.0}  # AeroPak: orbitals = a landing: ease in slow, like a ship pulled into a hangar  # m/s when it lets go
+AP_END = {"planet": 600.0, "station": 25.0, "freighter": 12.0, "anomaly": 25.0, "marker": 15.0}  # AeroPak: orbitals = a landing: ease in slow, like a ship pulled into a hangar  # m/s when it lets go
 _AEROPULL = mmap.mmap(-1, 64, tagname="IronManFlightAeroPull")
 def aeropull_share(d=None, w=0.0):
     try:
@@ -832,7 +832,7 @@ def aeropull_share(d=None, w=0.0):
 HUD_MARKERS = 0x733190 + 0xA0 + 0x20FE0
 HUD_MARKER_SIZE = 0x1BB0
 HUD_MARKER_RANGE = 5.0e6  # m: nothing farther (stale or out of the system)
-HUD_MARKER_SIZE_M = 300.0  # m: aim cone size, and how far short of it the pull lets go
+HUD_MARKER_SIZE_M = 150.0  # m: aim cone size, and how far short of it the pull lets go (was 300)
 HUD_MARKER_EVERY = 0.5
 _hud_cache = [0.0, []]
 def hud_markers():
