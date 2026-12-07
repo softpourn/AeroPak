@@ -708,7 +708,7 @@ COMET_EASE = 0.35
 def throttle_share(flying, throttle, speed, flags, comet=0.0, frac=0.0):
     try:
         _THR[0:struct.calcsize(THR_FMT)] = struct.pack(THR_FMT, time.perf_counter(), float(throttle), float(speed),
-                                                        FIRST_Q, PILOT_FLAME, (flags & 0x17F) | (128 if flying else 0),
+                                                        FIRST_Q, PILOT_FLAME, (flags & 0x77F) | (128 if flying else 0),
                                                         float(comet), float(frac))
     except Exception:
         pass
@@ -3763,7 +3763,10 @@ def main():
                     else:
                         ap["spd"], ap["lr"] = want_, 0.0
                     sp_ = float(np.linalg.norm(v))
-                    d0_ = v / sp_ if sp_ > 1.0 else fwd
+                    # AeroPak: the pull keeps its own heading: the camera (and the stick) can look anywhere
+                    d0_ = ap.get("d")
+                    if d0_ is None:
+                        d0_ = v / sp_ if sp_ > 1.0 else fwd
                     dt_ = to_ / max(dist_, 1e-3)
                     ang_ = math.acos(max(-1.0, min(1.0, float(d0_ @ dt_))))
                     if ang_ > 1e-4:
@@ -3772,6 +3775,7 @@ def main():
                         d1_ = d1_ / max(1e-6, float(np.linalg.norm(d1_)))
                     else:
                         d1_ = dt_
+                    ap["d"] = d1_
                     v = d1_ * ap["spd"]
                     # AeroPak: past what the game lets a body move (~20 km/s, and it fights you near a planet),
                     # carry you in quick short jumps along the path (like the station / freighter hops)
@@ -4251,7 +4255,11 @@ def main():
             warpfx_share(warp_amt_, float(np.linalg.norm(v)) if cruise_fx > 0 else 0.0, vp_,
                          cruise_h if (cruise and cruise_h is not None) else -1.0)
             water_cam.update(True)
-            share(True, pull["dir"] if pull is not None and pull.get("dir") is not None else fwd, want, up,
+            ap_d_ = ap.get("d") if ap is not None else None  # AeroPak: pulled: the body faces the pull, not the camera
+            if ap_d_ is not None:
+                want = ap_d_
+            share(True, ap_d_ if ap_d_ is not None else
+                  (pull["dir"] if pull is not None and pull.get("dir") is not None else fwd), want, up,
                   burning or sonic_fx > 0 or cruise, v, dive, space, cruise,
                   water and not space and water_speed.lifted)
             sinking = float(np.dot(v, up)) < -1.0
@@ -4320,7 +4328,8 @@ def main():
         thr_fl_ = ((8 if space else 0) | (16 if cruise else 0) | (64 if suspended else 0)
                    | (256 if on and skimming else 0)
                    | (32 if on and (ip_charge or (down("SHIFT") and not cruise and fw > 0)) else 0)  # AeroPak: charging: lean in
-                   | (512 if on and (ap is not None or cruise or pull is not None or speed_frac > 1.05) else 0))  # AeroPak: flight pose
+                   | (512 if on and (ap is not None or cruise or pull is not None or speed_frac > 1.05) else 0)
+                   | (1024 if on and ap is not None else 0))  # AeroPak: flight pose
         if on and THROTTLE_MODE:
             if reversing:
                 thr_fl_ |= 2

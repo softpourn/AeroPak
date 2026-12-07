@@ -2020,6 +2020,7 @@ THR_AHEAD, THR_REVERSING, THR_BRAKING, THR_SPACE = 1, 2, 4, 8
 THR_CRUISE, THR_SUSPENDED, THR_FLYING = 16, 64, 128
 THR_SKIM = 256
 THR_FWD_FLIGHT = 512  # AeroPak: pulled, warping or boosting: always the flight position
+THR_AEROPULL = 1024  # AeroPak: AeroPull has you: the body faces the pull, the camera is free
 THR_CHARGE = 32  # AeroPak: boost held or the warp charging: the body leans into forward flight
 THR_STALE = 0.5
 QUARTER_PITCH = 45.0
@@ -2980,6 +2981,16 @@ def pose(st, comp, flying):
             taper = min(1.0, max(0.0, (math.radians(80) - abs(off)) / math.radians(35)))
             f = TRAVEL_HEADING * min(1.0, max(0.0, hs - 2.0) / TRAVEL_SPEED) * taper * off
             want = _rot(want, up, math.cos(f), math.sin(f))
+    if flying:  # AeroPak: during an AeroPull the body faces where it's being pulled; look around freely
+        thr_ap_ = _throttle()
+        pv_ap_ = getattr(st, "pose_vel", None)
+        if thr_ap_ is not None and thr_ap_[4] & THR_AEROPULL and pv_ap_ is not None:
+            hv_ap_, hs_ap_ = _horiz(pv_ap_, up)
+            sp_ap_ = math.sqrt(_dot(pv_ap_, pv_ap_))
+            if hs_ap_ > 2.0 and sp_ap_ > 2.0:
+                want = hv_ap_
+                st.view_elev = max(-PATH_ELEV_MAX, min(PATH_ELEV_MAX, math.degrees(math.asin(
+                    max(-1.0, min(1.0, _dot(pv_ap_, up) / sp_ap_))))))
     yaw = _signed_yaw(head, want, up)
     if flying and not getattr(st, "was_flying", False):
         st.fly_since = now
