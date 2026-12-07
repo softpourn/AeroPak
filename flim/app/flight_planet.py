@@ -756,7 +756,7 @@ AP_TURN = math.radians(30.0)  # rad/s it curves you toward the target (the ship'
 AP_PLANET_ALT = 3000.0  # m above the surface where a planet's pull lets go
 AP_AROUND = 2200.0     # m out to the side when the entrance is on the far side
 AP_LINEUP = 1500.0     # m out along an entrance's axis: the line-up point before the last stretch
-AP_END = {"planet": 600.0, "station": 25.0, "freighter": 12.0, "anomaly": 25.0}  # AeroPak: orbitals = a landing: ease in slow, like a ship pulled into a hangar  # m/s when it lets go
+AP_END = {"planet": 600.0, "station": 25.0, "freighter": 12.0, "anomaly": 25.0, "marker": 20.0}  # AeroPak: orbitals = a landing: ease in slow, like a ship pulled into a hangar  # m/s when it lets go
 _AEROPULL = mmap.mmap(-1, 64, tagname="IronManFlightAeroPull")
 def aeropull_share(d=None, w=0.0):
     try:
@@ -766,6 +766,51 @@ def aeropull_share(d=None, w=0.0):
             _AEROPULL[0:40] = struct.pack("<4dd", time.perf_counter(), float(d[0]), float(d[1]), float(d[2]), float(w))
     except Exception:
         pass
+# AeroPak: whatever the game has identified on your HUD (your orbital constructions, outposts, signals, ...):
+# cGcApplication::Data.mHUDManager (0x733190) .mPlayerHUD (0xA0) .maMarkers (0x20FE0): 128 cGcHUDMarker
+# of 0x1BB0, each with its cGcMarkerPoint at 0x10: position = local (0x20) + region offset (0x30), name 0x58,
+# subtitle 0x98, type byte 0x291. Only what the game is marking now, so only the current system.
+HUD_MARKERS = 0x733190 + 0xA0 + 0x20FE0
+HUD_MARKER_SIZE = 0x1BB0
+HUD_MARKER_RANGE = 5.0e6  # m: nothing farther (stale or out of the system)
+HUD_MARKER_SIZE_M = 300.0  # m: aim cone size, and how far short of it the pull lets go
+HUD_MARKER_EVERY = 0.5
+_hud_cache = [0.0, []]
+def hud_markers():
+    """AeroPak: [(name, world position)] of the named markers on your HUD, read at most every 0.5 s."""
+    now = time.perf_counter()
+    if now - _hud_cache[0] < HUD_MARKER_EVERY:
+        return _hud_cache[1]
+    _hud_cache[0] = now
+    out = []
+    try:
+        data = struct.unpack("<Q", pm.read_bytes(BASE + viewdir.DATA_PTR, 8))[0]
+        arr = data + HUD_MARKERS
+        for i in range(128):
+            p = arr + i * HUD_MARKER_SIZE + 0x10
+            nm = pm.read_bytes(p + 0x58, 0x40).split(b"\0")[0].decode("utf-8", "replace").strip()
+            if not nm:
+                continue
+            f = struct.unpack("<8f", pm.read_bytes(p + 0x20, 32))
+            w = np.array(f[0:3]) + np.array(f[4:7])
+            if np.isfinite(w).all():
+                out.append((nm, w))
+    except Exception:
+        out = []
+    _hud_cache[1] = out
+    return out
+def marker_targets(me):
+    out = []
+    sf, fr = station(), freighter()
+    near_ = [np.asarray(x[0], dtype=float) for x in (sf, fr) if x is not None]
+    for nm, w in hud_markers():
+        to = w - me
+        d = float(np.linalg.norm(to))
+        if d < 1.0 or d > HUD_MARKER_RANGE or any(float(np.linalg.norm(w - o)) < 3000.0 for o in near_):
+            continue  # AeroPak: the station / a freighter have their own docking pulls
+        stop = w - to / d * HUD_MARKER_SIZE_M
+        out.append(dict(name=nm, kind="marker", aim=w, size=HUD_MARKER_SIZE_M, pts=[stop], axis=None))
+    return out
 def aeropull_targets(me, near_ok=False):
     """AeroPak: what AeroPull can take you to from here: dicts with name, kind, aim (world point to aim at),
     size (m, for the aim cone), pts (waypoints, last = where it lets go), axis (entry direction or None)."""
@@ -808,13 +853,14 @@ def aeropull_targets(me, near_ok=False):
         mouth = te_ - ax_ * (0.5 * (DOCK_MOUTH[0] + DOCK_MOUTH[1]))
         out.append(dict(name="the Space Anomaly", kind="anomaly", aim=mouth, size=400.0,
                         pts=[te_ - ax_ * (DOCK_MOUTH[1] + AP_LINEUP), mouth], axis=ax_))
+    out += marker_targets(me)
     return out
 # AeroPak: approach slowdown, like a starship. Heading at a body or an orbital construction, your speed is held to
 # (distance to its surface) / APPROACH_T, never below that body's floor: you ease in, slowing exponentially, and a
 # warp drops out on its own. kind: (seconds to arrive, floor m/s, surface radius m or None = the body's own)
 APPROACH_ON = True
 APPROACH = {"planet": (8.0, 450.0, None), "station": (4.0, 60.0, 260.0), "freighter": (4.0, 45.0, 0.0),
-            "freighter_hull": (4.0, 120.0, 650.0), "anomaly": (4.0, 70.0, 0.0)}
+            "freighter_hull": (4.0, 120.0, 650.0), "anomaly": (4.0, 70.0, 0.0), "marker": (4.0, 60.0, 250.0)}
 APPROACH_CONE = math.cos(math.radians(70.0))  # only what is within 70 deg of where you're going slows you
 APPROACH_EVERY = 0.1
 def approach_bodies(me):
@@ -841,6 +887,10 @@ def approach_bodies(me):
     if dt_ is not None:
         t_, f_, r_ = APPROACH["anomaly"]
         out.append(("the Space Anomaly", dt_[0] - dt_[1] * (0.5 * (DOCK_MOUTH[0] + DOCK_MOUTH[1])), r_, t_, f_))
+    t_, f_, r_ = APPROACH["marker"]
+    for nm, w in hud_markers():  # AeroPak: orbital constructions and the like slow you too
+        if float(np.linalg.norm(w - me)) < HUD_MARKER_RANGE:
+            out.append((nm, w, r_, t_, f_))
     return out
 def approach_cap(me, v, bodies):
     """AeroPak: (speed cap, name) from the bodies ahead, or (None, None)."""
@@ -3752,7 +3802,8 @@ def main():
                 try:
                     me_ap = rd(player + 0x360)
                     tg_ = next((t for t in aeropull_targets(me_ap, True) if t["kind"] == ap["t"]["kind"]
-                                and (t["kind"] != "planet" or abs(t["size"] - ap["t"]["size"]) < 0.01 * ap["t"]["size"])),
+                                and (t["kind"] != "planet" or abs(t["size"] - ap["t"]["size"]) < 0.01 * ap["t"]["size"])
+                                and (t["kind"] != "marker" or t["name"] == ap["t"]["name"])),
                                None)
                 except Exception:
                     me_ap, tg_ = None, None
