@@ -226,10 +226,12 @@ def refresh_before(st, this):
     st.effect = None
 REC_COUNT, REC_DATA, REC_SIZE = 0x624, 0x628, 0xF0
 REC_NODES = (0x0, 0x4, 0xC)
-_LIMB_MODE = [0.0, "no"]
+_LIMB_MODE = [0.0, "no", "RAINBOW"]
 def limb_flames_mode():
-    """AeroPak: settings.ini [effects] limb_flames: no (default), yes (FLIM's hand and boot flames) or stardust
-    (a faint trail from the hands only, glowing bigger and hotter with speed). Re-read every 2 s."""
+    """AeroPak: settings.ini [effects] limb_flames: no (default), yes (FLIM's hand and boot flames), stardust
+    (a faint trail from the hands only, glowing bigger and hotter with speed) or beams (smooth tails from the
+    hands, in the jetpack style [effects] hand_beam names: nothing at a hover or with the arms out, thicker as
+    the arms sweep back with speed). Re-read every 2 s."""
     now = time.perf_counter()
     if now - _LIMB_MODE[0] > 2.0:
         _LIMB_MODE[0] = now
@@ -238,10 +240,33 @@ def limb_flames_mode():
         try:
             cp.read(os.path.join(os.path.dirname(ROOT), "settings.ini"), encoding="utf-8-sig")
             v = cp.get("effects", "limb_flames", fallback="no").strip().lower()
+            _LIMB_MODE[2] = cp.get("effects", "hand_beam", fallback="RAINBOW").strip().upper() or "RAINBOW"
         except Exception:
             v = "no"
-        _LIMB_MODE[1] = "stardust" if v == "stardust" else "yes" if v in ("yes", "true", "1", "on") else "no"
+        _LIMB_MODE[1] = (v if v in ("stardust", "beams") else "yes" if v in ("yes", "true", "1", "on") else "no")
     return _LIMB_MODE[1]
+# AeroPak: the hand beams: size at full speed with the arms swept back, and the speed / top speed it grows over
+BEAM_SIZE = 1.0
+BEAM_SPEED = (0.3, 1.6)
+BEAM_ARM = (0.15, 0.8)  # arm along the body (shoulder -> hand against head -> hips): no beam below, full above
+def _arm_in(st, i, recs):
+    """AeroPak: 0 with arm i out to the side or forward, 1 swept back along the body."""
+    try:
+        bj = getattr(st, "body_joints", None)
+        sh = getattr(st, "sh_at", None)
+        if not bj or not bj[1] or not bj[3] or not sh or not sh[i]:
+            return 1.0
+        hip, top = _abs_pos(bj[1]), _abs_pos(bj[3])
+        dn, n1 = _norm([hip[k] - top[k] for k in range(3)])
+        s_, h_ = _abs_pos(sh[i]), _abs_pos(recs[i][0])
+        ar, n2 = _norm([h_[k] - s_[k] for k in range(3)])
+        if n1 < 0.05 or n2 < 0.05:
+            return 1.0
+        u = (_dot(ar, dn) - BEAM_ARM[0]) / (BEAM_ARM[1] - BEAM_ARM[0])
+        u = min(1.0, max(0.0, u))
+        return u * u * (3 - 2 * u)
+    except Exception:
+        return 1.0
 def limb_flames_on():
     return limb_flames_mode() != "no"
 # AeroPak: the hands' stardust: size from a faint glow at a hover to this at full boost (warp included)
@@ -1052,6 +1077,11 @@ def _side_jets(st, want):
             u_sd = min(1.0, max(0.0, (_speed_frac() - STARDUST_SPEED[0]) / (STARDUST_SPEED[1] - STARDUST_SPEED[0])))
             tgt = (STARDUST_SIZE[0] + (STARDUST_SIZE[1] - STARDUST_SIZE[0]) * u_sd * u_sd * (3 - 2 * u_sd)) if i < 2 else 0.0
             tc_ = 0.25
+        elif limb_flames_mode() == "beams":
+            # AeroPak: hands only; none at a hover or with the arms out, fuller as the arms sweep back with speed
+            u_b = min(1.0, max(0.0, (_speed_frac() - BEAM_SPEED[0]) / (BEAM_SPEED[1] - BEAM_SPEED[0])))
+            tgt = BEAM_SIZE * u_b * u_b * (3 - 2 * u_b) * _arm_in(st, i, recs) if i < 2 else 0.0
+            tc_ = 0.35  # smooth: no flicker as the arms move
         else:
             tgt = DROP_JET_SIZE if dsc else 0.0 if i in off_ else gsz
             tc_ = FLAME_IGNITE_TIME if now - getattr(st, "want_t", -9.0) < 0.5 else SIDE_FADE_TIME
@@ -1491,6 +1521,13 @@ def add_limb_jets(st, this):
         return
     root = player_root(this) or u32(this + 0x50C)
     st.keep = []
+    if limb_flames_mode() == "beams":  # AeroPak: the hand beams come from the jetpack style hand_beam names
+        be_ = _thruster(_LIMB_MODE[2].encode())
+        if be_:
+            eff, jets = be_, u64(be_ + 0x30)
+            log.info(f"hand beams: {_LIMB_MODE[2]}")
+        else:
+            log.warning(f"hand beams: no jetpack style {_LIMB_MODE[2]!r}; your own jetpack's instead")
     built = _build_set(st, this, root, eff, jets)
     st.limb_mid = u32(this + REC_COUNT)
     log.info(f"limb jets: built on {built} limbs")
