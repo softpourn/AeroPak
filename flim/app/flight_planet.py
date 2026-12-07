@@ -92,7 +92,7 @@ TURN_GRIP = 9.0       # AeroPak: how quickly your motion follows a turn (was 4: 
 # then +15%) push hard at a fixed thrust until near top speed and ease into it, and bleed extra speed off
 # gently (OverspeedBrake) instead of FLIM's slow exponential creep. m/s^2: (thrust, boost thrust) per place.
 SHIP_FEEL = True
-SHIP_ACCEL = {"planet": (250.0, 360.0), "space": (345.0, 1000.0)}  # space: measured on the user's ship +15%
+SHIP_ACCEL = {"planet": (220.0, 320.0), "space": (300.0, 850.0)}  # m/s^2, measured on the user's ship (no bonus)
 # m/s^2: letting go of boost in space, the ship sheds the extra speed fast (measured ~1000 m/s^2), not a glide
 SHIP_DROP = {"space": 1100.0}
 SHIP_JERK_TIME = 0.4    # seconds the push takes to build to full (no lurch at the start of a burn)
@@ -166,7 +166,7 @@ SONIC_MID = 0.3
 SONIC_COOLDOWN = SONIC_REFILL_TIME
 # AeroPak: the automatic sonic boom ([boom] mode = auto): it fires once as you pass the threshold speed,
 # kicks you forward, then holds a thrust boost and its speed effects until you slow below the re-arm speed
-SB_AUTO, SB_THRESHOLD, SB_HOLD = True, 110.0, 1.3
+SB_AUTO, SB_THRESHOLD, SB_HOLD = True, 110.0, 1.0  # AeroPak: the boom is sound only, no extra speed
 SB_REARM = 0.5   # another boom only after slowing to half the threshold speed
 SB_END = 0.95    # the held boost and effects end just below the threshold
 SB_FX = 0.6
@@ -186,12 +186,12 @@ CRUISE_FAR = (450000.0, 5.5)
 CRUISE_FLOOR = 1500.0
 CRUISE_TURN = 0.35
 CRUISE_OUT = 1.0
-CRUISE_OUT_SPEED = 300.0
+CRUISE_OUT_SPEED = 600.0  # the game's MiniWarpExitSpeed
 CRUISE_OUT_ATMO = 0.3
-CRUISE_COOLDOWN = 3.0
+CRUISE_COOLDOWN = 2.0  # MiniWarpCooldownTime
 CRUISE_FILL = 3.0
 CRUISE_SEG_FILL = (2.5, 2.0, 2.0)
-IP_CHARGE_TIME = 2.5
+IP_CHARGE_TIME = 1.1  # MiniWarpChargeTime
 IP_HUM_VOLUME = 0.55
 IP_HUM_FADE_IN, IP_HUM_FADE_OUT = 2.5, 1.5
 IP_CHARGE_CUT = 0.25
@@ -209,6 +209,11 @@ IP_GROWL_FADE_IN, IP_GROWL_FADE_OUT, IP_HUM_HANDOFF = 1.0, 1.2, 1.0
 IP_HUM_DUCK = (0.4, 0.0, 0.5, 1.5)
 CRUISE_DRAIN = 2.0
 CRUISE_LOW = 1000.0
+# AeroPak: warp speed eases in and out in log-speed space (a critically damped spring), so it starts gently,
+# swells, and settles at the pulse drive's top speed instead of doubling every third of a second
+WARP_W_UP = 2.2     # 1/s: ~2 s to reach full pulse speed
+WARP_W_DOWN = 4.0   # 1/s: slowing for a planet or a lower cap
+WARP_W_EXIT = 3.5   # 1/s: dropping out to MiniWarpExitSpeed in ~1.3 s
 CRUISE_TIERS = ((1000.0, 200000.0),)  # AeroPak: one warp stage (was three: 6, 50, 200 km/s), separate from boost
 CRUISE_DETENT = 0.4
 DOCK_ON = False
@@ -1851,6 +1856,7 @@ def main():
     ip_growl = False
     ip_hum_rate_now, ip_pitch_t = 1.0, -9.0
     cruise_spd, cruise_end, cruise_out = 0.0, -CRUISE_COOLDOWN, None
+    warp_lr = 0.0  # AeroPak: warp speed's rate of change in log space (1/s)
     cruise_fx = 0.0
     cruise_h = None
     cruise_t0 = -9.0
@@ -3132,7 +3138,6 @@ def main():
                     print("afterburner overheated: cooling down", flush=True)
             if burning and not burn_was:
                 sfx("afterburner_on")
-                speedfx.punch(4.0, 0.5, 0.5)
             burn_was = burning
             raw_caps_ = caps_key_down(now) and (space or cruise)
             if space and SET.cruise.get("boost_cruise", False) and down("SHIFT"):
@@ -3217,7 +3222,7 @@ def main():
                     print("interplanetary cruise off (its level down to none)", flush=True)
                 elif not cruise and cruise_lvl > 0.0 and fwd is not None and now - cruise_end >= CRUISE_COOLDOWN:
                     cruise, cruise_out, cruise_t0 = True, None, now
-                    cruise_spd = max(float(np.linalg.norm(v)), min(CRUISE_START, cruise_cap(cruise_lvl)))
+                    cruise_spd, warp_lr = max(float(np.linalg.norm(v)), CRUISE_MIN), 0.0
                     print(f"INTERPLANETARY CRUISE (level {cruise_lvl * 100:.0f} %)", flush=True)
             else:
                 cruise_lvl, ip_auto = 0.0, None
@@ -3295,9 +3300,8 @@ def main():
                         and not (THROTTLE_MODE and (reversing or fin_ < 0))):
                     sb_on, sb_armed = True, False
                     u_sb_ = v / max(1e-6, float(np.linalg.norm(v)))
-                    kick_ = SONIC_BLAST_KICK[-1] * SONIC_KICK_SCALE * ((KICK_SPEED or SPEED) / 18.0)
-                    v = v + u_sb_ * kick_
-                    sonic_t, sonic_k, sonic_carry, sonic = now, 1.0, float(np.dot(u_sb_, fwd)) > 0.7, 1.0
+                    kick_ = 0.0  # AeroPak: like a ship, passing the boom speed adds no kick or thrust
+                    sonic_t, sonic_k, sonic_carry, sonic = now, 0.0, False, 0.0
                     shock_seq, shock_k = shock_seq + 1, SONIC_BLAST_SHOCK[-1]
                     speedfx.punch(*SONIC_BLAST_PUNCH[-1])
                     warpfx_blast(SONIC_SECTIONS)
@@ -3384,12 +3388,15 @@ def main():
                         cruise, cruise_end, cruise_out = False, now, CRUISE_OUT_ATMO
                         print(f"interplanetary cruise off: {cruise_h:.0f} m above the ground", flush=True)
             if cruise:
-                if cruise_spd < cap:
-                    cruise_spd = min(cap, cruise_spd + max(CRUISE_ACC, cruise_spd / CRUISE_RAMP) * dt)
-                else:
-                    cruise_spd = max(cap, cruise_spd * math.exp(-dt / CRUISE_DOWN))
+                x_ = math.log(max(1.0, cruise_spd))
+                gap_ = math.log(max(1.0, cap)) - x_
+                w_ = WARP_W_UP if gap_ > 0 else WARP_W_DOWN
+                warp_lr += (w_ * w_ * gap_ - 2.0 * w_ * warp_lr) * dt
+                cruise_spd = math.exp(x_ + warp_lr * dt)
                 if cruise_h is not None:
-                    cruise_spd = min(cruise_spd, max(CRUISE_MIN, (cruise_h - 0.5 * CRUISE_FLOOR) / CRUISE_AHEAD))
+                    lim_ = max(CRUISE_MIN, (cruise_h - 0.5 * CRUISE_FLOOR) / CRUISE_AHEAD)
+                    if cruise_spd > lim_:
+                        cruise_spd, warp_lr = lim_, min(0.0, warp_lr)
                 sp_ = float(np.linalg.norm(v))
                 d_ = v / sp_ if sp_ > 1.0 else fwd
                 d_ = d_ + (fwd - d_) * ease(dt, CRUISE_TURN)
@@ -3397,10 +3404,17 @@ def main():
                 v = (d_ / n_ if n_ > 1e-6 else fwd) * cruise_spd
             elif cruise_out is not None:
                 sp_ = float(np.linalg.norm(v))
-                if sp_ > CRUISE_OUT_SPEED:
-                    v = v * max(CRUISE_OUT_SPEED / sp_, math.exp(-dt / cruise_out))
+                if sp_ <= CRUISE_OUT_SPEED * 1.02:
+                    cruise_out, warp_lr = None, 0.0
+                elif cruise_out == CRUISE_OUT:
+                    # AeroPak: in space, drop out of warp smoothly to the pulse drive's exit speed
+                    if warp_lr > 0.0:
+                        warp_lr = 0.0
+                    gap_ = math.log(CRUISE_OUT_SPEED) - math.log(sp_)
+                    warp_lr += (WARP_W_EXIT ** 2 * gap_ - 2.0 * WARP_W_EXIT * warp_lr) * dt
+                    v = v * max(CRUISE_OUT_SPEED / sp_, math.exp(warp_lr * dt))
                 else:
-                    cruise_out = None
+                    v = v * max(CRUISE_OUT_SPEED / sp_, math.exp(-dt / cruise_out))
             cruise_fx += ((1.0 if cruise else 0.0) - cruise_fx) * ease(dt, 0.2 if cruise else 0.8)
             if not cruise and cruise_fx < 0.01:
                 cruise_fx = 0.0

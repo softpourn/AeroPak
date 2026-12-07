@@ -1496,7 +1496,7 @@ STRAFE_BANK = 22.0
 BANK_SPEED = 8.0
 MAX_YAW_RATE = 540.0
 TAKEOFF_HEADING_TIME = 0.3
-PITCH_MAX = 155.0
+PITCH_MAX = 88.0  # AeroPak: never past flat, so the head never drops below the hips (was 155)
 MAX_LEAN_RATE = 150.0
 RELEASE_SPRING_HZ = 2.2
 SPRING_HZ = 1.1
@@ -1539,8 +1539,8 @@ ANIM_PITCH = 15.0
 HEADING_TIME = 0.12
 HEADING_RELEASE_TIME = 0.35
 PIVOT = 1.0
-NOSE_FLIP_P = 87.0
-NOSE_UNFLIP_P = 84.0
+NOSE_FLIP_P = 999.0  # AeroPak: the head-first flip is off: the user never wants an upside-down body (was 87)
+NOSE_UNFLIP_P = 999.0
 NOSE_FLIP_MAX = 175.0
 NOSE_SAFE_P = 100.0
 NOSE_EASE = (0.3, 0.25)
@@ -3277,6 +3277,7 @@ def pose(st, comp, flying):
         st.lean_loc[i] += st.lean_loc_v[i] * dt
     lm = math.hypot(*st.lean_loc)
     hard = NOSE_FLIP_MAX + 3.0 if flip else max(LEAN_HARD_MAX, min(getattr(st, "lean_hard", LEAN_HARD_MAX), lm))
+    hard = min(hard, LEAN_HARD_MAX)  # AeroPak: no tilt past flat in any direction, ever (never upside down)
     st.lean_hard = hard
     if lm > hard:
         ux_, uy_ = st.lean_loc[0] / lm, st.lean_loc[1] / lm
@@ -3890,8 +3891,11 @@ POSE_SP_EASE = 0.8           # AeroPak: seconds the pose's speed lags your real 
 POSE_HOVER_TO = (15.0, 140.0)  # m/s: the hover pose gives way to the flight pose across this range
 POSE_PIN = (220.0, 480.0)      # m/s: and the flight pose to arms pinned along the sides across this one
 POSE_ARMS_W = 0.9              # how fully the arms take the pose
-HOVER_OUT = 0.62               # the hover pose: arms angled down and out (about 38 deg from the body)
-HOVER_PALM_OUT = 0.35          # palms forward, turned a little outward
+HOVER_OUT = 0.28               # the hover pose: upper arms just off the body (about 16 deg; was 38)
+HOVER_FORE_OUT = 0.45          # forearms a little further out (soft elbows, about 27 deg)
+HOVER_HAND_OUT = 0.55          # and the hands further still, so the palms open out (about 33 deg)
+HOVER_FWD = 0.10               # forearms and hands drift slightly ahead of the body
+HOVER_PALM_OUT = 0.6           # palms forward and turned outward
 def _rigid_arms(st, dt):
     """AeroPak: flight poses by speed. Hovering: arms down and out, palms forward and open (the guiding pose).
     Faster: the arms ease back into the flight pose, then pin along the sides; legs straighten, toes point.
@@ -3973,8 +3977,11 @@ def _rigid_arms(st, dt):
         if no_ < 1e-3:
             continue
         # hover: arms down and out, palms forward and a little open
-        u_h = _norm(_add(_scale(o_, HOVER_OUT), _scale(down, 0.78)))[0]
-        p_h = _norm(_add(_scale(front_, 0.85), _scale(o_, HOVER_PALM_OUT)))[0] if front_ is not None else _scale(o_, 1.0)
+        fw_ = _scale(front_, HOVER_FWD) if front_ is not None else (0.0, 0.0, 0.0)
+        u_h = _norm(_add(_scale(o_, HOVER_OUT), _scale(down, 0.96)))[0]
+        f_h = _norm(_add(_add(_scale(o_, HOVER_FORE_OUT), _scale(down, 0.88)), fw_))[0]
+        g_h = _norm(_add(_add(_scale(o_, HOVER_HAND_OUT), _scale(down, 0.82)), fw_))[0]
+        p_h = _norm(_add(_scale(front_, 0.75), _scale(o_, HOVER_PALM_OUT)))[0] if front_ is not None else _scale(o_, 1.0)
         # flight: closer in and a little behind the hips, palms forward and turned slightly in
         u_f = _norm(_add(_scale(o_, 0.30), _scale(down, 0.70)))[0]
         if back_ is not None:
@@ -3984,8 +3991,10 @@ def _rigid_arms(st, dt):
         u_p = _norm(_add(down, _scale(o_, 0.06)))[0]
         p_p = _scale(o_, -1.0)
         u_ = _slerp_dir(_slerp_dir(u_h, u_f, k_fly), u_p, k_pin)
+        fo_ = _slerp_dir(_slerp_dir(f_h, u_f, k_fly), u_p, k_pin)
+        fi_ = _slerp_dir(_slerp_dir(g_h, u_f, k_fly), u_p, k_pin)
         palm_d = _slerp_dir(_slerp_dir(p_h, p_f, k_fly), p_p, k_pin)
-        _solve_arm(st, hs[sd], (u_, u_, u_, palm_d), e * POSE_ARMS_W * (1.0 - bw))
+        _solve_arm(st, hs[sd], (u_, fo_, fi_, palm_d), e * POSE_ARMS_W * (1.0 - bw))
     _rigid_legs(st, C, hl, hr, down, e * sm_(ps, RIGID_SPEED[0], RIGID_SPEED[1]))
     _cape_dump(st)
     if CAPE_TIGHT_ON:
