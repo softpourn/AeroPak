@@ -2188,6 +2188,7 @@ def main():
     ap_sight, ap_sight_t, ap_seen, ap_told = None, 0.0, None, False  # AeroPak: pull target in your sights
     appr_t, appr_bodies, appr_say = 0.0, [], None  # AeroPak: approach slowdown
     fly_hold_lock, landing = False, False  # AeroPak: Square held: take-off / landing
+    auto_land = False  # AeroPak: the landing a planet pull ends in: lands you by itself (thrust can't call it off)
     fly_hold_t, ap_beacon, ap_btn_was = None, None, False  # AeroPak: R2 hold start, placed beacon, Cross last loop
     ap, ap_hold_t, ap_say = None, None, 0.0  # AeroPak: AeroPull state, when fire went down, next countdown line
     warp_lr = 0.0  # AeroPak: warp speed's rate of change in log space (1/s)
@@ -3832,7 +3833,7 @@ def main():
                     cruise, cruise_lvl, ip_auto = False, 0.0, None
                     ap = dict(t=tg_, i=0, spd=max(float(np.linalg.norm(v)), CRUISE_MIN), lr=0.0, t0=now)
                     ap_say, ap_beacon = now, None
-                    landing = tg_["kind"] == "planet"  # AeroPak: a pull to a planet ends as a landing on it
+                    landing = auto_land = tg_["kind"] == "planet"  # AeroPak: a pull to a planet ends as a landing on it
                     status(f"AeroPull: pulling you to {tg_['name']}", "ready")
                 elif press_ and ap_sight is not None:
                     ap_beacon = ap_sight
@@ -4235,8 +4236,11 @@ def main():
                 if pull is not None and pd_ is not None:
                     pull["dir"] = pd_
             # AeroPak: a graceful landing (Square held near the ground or a planet)
+            if not landing:
+                auto_land = False
             if landing and on:
-                if (fw > 0.05 or cl > 0) and ap is None:  # AeroPak: thrust during a pull doesn't call it off
+                # AeroPak: thrust during a pull, or the landing after one, doesn't call it off; Triangle (up) does
+                if (cl > 0 or (fw > 0.05 and not auto_land)) and ap is None:
                     landing = False
                     status("landing called off")
                 elif space:
@@ -4402,7 +4406,7 @@ def main():
             if stalled:
                 grounded_since = None
             elif (pull is None and not space and not water and now - water_last > 1.5 and now - on_since > 3.0
-                  and (not (fw or st or cl > 0) or steep)):
+                  and (not (fw or st or cl > 0) or steep or (landing and cl <= 0))):  # AeroPak: a landing touches down
                 on_ground_ = my_state is not None and my_state in states and charstate.read(my_state) in charstate.GROUND
                 grounded = now - last_blocked < 0.1 or on_ground_
                 if grounded:
@@ -4457,7 +4461,7 @@ def main():
         thr_fl_ = ((8 if space else 0) | (16 if cruise else 0) | (64 if suspended else 0)
                    | (256 if on and skimming else 0)
                    | (32 if on and (ip_charge or (down("SHIFT") and not cruise and fw > 0)) else 0)  # AeroPak: charging: lean in
-                   | (512 if on and (ap is not None or cruise or pull is not None or speed_frac > 1.05) else 0)
+                   | (512 if on and (ap is not None or cruise or pull is not None or (speed_frac > 1.05 and not landing)) else 0)
                    | (1024 if on and ap is not None else 0))  # AeroPak: flight pose
         if on and THROTTLE_MODE:
             if reversing:
