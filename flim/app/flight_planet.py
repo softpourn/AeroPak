@@ -869,6 +869,8 @@ def hud_markers():
         for i in range(128):
             p = arr + i * HUD_MARKER_SIZE + 0x10
             nm = pm.read_bytes(p + 0x58, 0x40).split(b"\0")[0].decode("utf-8", "replace").strip()
+            if nm.startswith("UI_"):
+                continue  # AeroPak: untranslated text ids (UI_MARKER_TAG_WEST: the compass) are no places
             if not nm:
                 nm = HUD_MARKER_KINDS.get(pm.read_bytes(p + 0x291, 1)[0], "")
                 if not nm:
