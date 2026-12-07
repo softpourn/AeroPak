@@ -504,6 +504,15 @@ try:
     BASE = pymem.process.module_from_name(pm.process_handle, "NMS.exe").lpBaseOfDll
 except Exception:
     BASE = None
+try:
+    import handglow
+    HAND_GLOW = handglow.HandGlow(pm, BASE) if BASE is not None else None
+    if HAND_GLOW is not None and not HAND_GLOW.ok:
+        print("hand glow: the game's hand light isn't where expected; no glow", flush=True)
+        HAND_GLOW = None
+except Exception as e:
+    print(f"hand glow unavailable ({e})", flush=True)
+    HAND_GLOW = None
 import watercam
 water_cam = watercam.WaterCam(pm, BASE)
 import swimswap
@@ -2442,6 +2451,8 @@ def main():
             arsenal.set_ship(on and ship_arms)
         if not on:
             BLAST[0], ap_beacon, ap_btn_was = False, None, False
+            if HAND_GLOW is not None:
+                HAND_GLOW.update(now, 0.0, False, 0.0, None)
         if _ap_guard and (not on or not FG[0]):
             aeropull_guard(False)  # AeroPak: give the multitool its rounds back
         kl_ = arsenal.state.keep_loaded() if not _ap_guard else None
@@ -4172,6 +4183,14 @@ def main():
                 speedfx.update_speed(dt, 1.6 if cruise else float(np.linalg.norm(v)) / top_, comet_w)
             else:
                 speedfx.update(dt, 1.0 if dive else 0.0, 1.0 if burning else 0.0, sonic_fx, max(cruise_fx * 0.5, warp_amt_))
+            if HAND_GLOW is not None:  # AeroPak: the hands glow with speed
+                vn_g_ = float(np.linalg.norm(v))
+                if cruise:
+                    HAND_GLOW.update(now, dt, True, vn_g_ / max(1.0, CRUISE_MAX), "warp")
+                elif vn_g_ > top_c_ * 1.05:
+                    HAND_GLOW.update(now, dt, True, vn_g_ / max(1.0, top_c_ * max(1.0, AFTERBURNER)), "boost")
+                else:
+                    HAND_GLOW.update(now, dt, True, vn_g_ / top_c_, "cruise")
             vp_ = (0.5, 0.5)
             if warp_amt_ > 0.0:
                 try:
@@ -4282,6 +4301,11 @@ def _cleanup():
     if not _QUIT[0]:
         _QUIT[0] = True
         time.sleep(0.05)
+    try:
+        if HAND_GLOW is not None:
+            HAND_GLOW.restore()
+    except Exception:
+        pass
     try:
         aeropull_guard(False)
     except Exception:
