@@ -3728,6 +3728,7 @@ def main():
             if ap is not None and (not space or not on or fin_ < 0 or now - brake_t < BRAKE_TIME or not player):
                 status("AeroPull let go" + (" (braked)" if fin_ < 0 or now - brake_t < BRAKE_TIME else ""))
                 ap = None
+                landing = False  # AeroPak: braking out of a pull calls off the landing too (no restart every frame)
             if ap is not None:
                 try:
                     me_ap = rd(player + 0x360)
