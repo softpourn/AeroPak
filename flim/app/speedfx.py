@@ -36,6 +36,15 @@ SPEED_FRAC_CAP = 1.6      # boosting past top speed pulls back a little further,
 SPEED_BLUR_MAX = 0.3      # a light motion blur at top speed (the old effects went to 0.85)
 SPEED_EASE_IN, SPEED_EASE_OUT = 1.2, 1.6
 blur_on = True
+# AeroPak: a level camera in flight. The airborne follow camera (CharacterAirborneCam) sits above you and
+# rises further as you pitch (the slope adjusts), so you look down on yourself. While flying these are
+# flattened; landing puts the game's own values back. (field offset, value in flight)
+LEVEL_CAM = True
+LEVEL_FIELDS = ((CAM + 0x80, 0.0),    # OffsetY: the look point's height (game -0.6)
+                (CAM + 0x24, 0.0),    # BackSlopeAdjust (game -1.8)
+                (CAM + 0x28, 0.0),    # BackSlopeRotationAdjust (game -1.8)
+                (CAM + 0xCC, 0.0),    # UpSlopeAdjust (game -1.35)
+                (CAM + 0xF0, 0.0))    # VertRotationOffset (game 1)
 START_OK_FOV = (-31.0, CAP_FOV + 5.0)
 class SpeedFX:
     def __init__(self):
@@ -189,6 +198,23 @@ class SpeedFX:
         if q != self.written:
             self.written = q
             self._write(*q)
+    def level_cam(self, on):
+        """AeroPak: flatten the airborne camera while flying (on), the game's own values back (off)."""
+        on = bool(on) and LEVEL_CAM and self.ok
+        if on == getattr(self, "_level_on", False):
+            return
+        pm, b = self.pm, self.base
+        try:
+            if on:
+                self._level_orig = [(a, pm.read_float(b + a)) for a, _ in LEVEL_FIELDS]
+                for a, v in LEVEL_FIELDS:
+                    pm.write_float(b + a, v)
+            else:
+                for a, v in getattr(self, "_level_orig", ()):
+                    pm.write_float(b + a, v)
+            self._level_on = on
+        except Exception:
+            pass
     def set_effects(self, on):
         self.effects_on = bool(on)
         if not self.effects_on:
@@ -204,6 +230,7 @@ class SpeedFX:
         except Exception:
             pass
     def restore(self):
+        self.level_cam(False)
         if self.ok:
             self.cur = [1.0, 0.0, 0.0]
             self.vel = [0.0, 0.0, 0.0]
@@ -246,6 +273,7 @@ def _scan(handle, pat):
 _fx = SpeedFX()
 start, update, restore = _fx.start, _fx.update, _fx.restore
 update_speed = _fx.update_speed
+level_cam = _fx.level_cam
 punch = _fx.punch
 def set_effects(on):
     _fx.set_effects(on)

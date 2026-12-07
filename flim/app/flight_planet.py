@@ -88,13 +88,25 @@ ENTRY_BRAKE_TAU = 0.6
 ENTRY_DESCENT = 60.0     # and holds the dive to this many m/s downwards
 ENTRY_LEVEL_TAU = 0.35
 TURN_GRIP = 9.0       # AeroPak: how quickly your motion follows a turn (was 4: it slid wide)
+# AeroPak: ship-style speed. The game's ships (GcSpaceshipGlobals, the Light/fighter class, S-class bonuses,
+# then +15%) push hard at a fixed thrust until near top speed and ease into it, and bleed extra speed off
+# gently (OverspeedBrake) instead of FLIM's slow exponential creep. m/s^2: (thrust, boost thrust) per place.
+SHIP_FEEL = True
+SHIP_ACCEL = {"planet": (170.0, 360.0), "space": (170.0, 900.0)}
+SHIP_ARRIVE = 0.35      # seconds: the soft arrival at the throttle's speed (no lurch as you reach it)
+SHIP_OVERSPEED = 0.9    # 1/s: how fast speed above the throttle's (a boost or boom you let go of) bleeds off
+# Heading: the ship's follow is rate-limited and damped, not a snap to the camera. These make the body turn
+# after the camera smoothly (the turn rate eases in and out) instead of jerking with every camera twitch.
+HEAD_SMOOTH = 0.12
+HEAD_RATE_SMOOTH = 0.08
+CUR_ENV = "planet"
 LEVEL_DEADZONE = math.radians(12)
 LOOK_PITCH_FULL = math.radians(28)
-YAW_RATE_MAX = math.radians(720)
+YAW_RATE_MAX = math.radians(200)   # AeroPak: a fast fighter's turn, x1.15 (was 720)
 STEER_YAW_RATE = math.radians(150)    # AeroPak: the left stick's turn rate at full tilt (pad steering)
 STEER_PITCH_RATE = math.radians(115)
 PAD_CENTER_DELAY = 1.5                # and how soon the camera swings back behind you after a look around
-PITCH_RATE_MAX = math.radians(270)
+PITCH_RATE_MAX = math.radians(160)  # AeroPak (was 270)
 PITCH_LIMIT = math.radians(85)
 CARVE_RATE_MAX = math.radians(240)
 HEAD_HOLD = math.sin(math.radians(3))
@@ -875,6 +887,8 @@ def apply_profile(env):
     global MIN_SPEED, MAX_SPEED, AFTERBURNER, THROTTLE_UP, WATER_MAX_SPEED
     if not SET.profiles.get("auto", True) or env not in PROFILE_ENVS:
         return False
+    global CUR_ENV
+    CUR_ENV = env
     p = getattr(SET, env)
     MAX_SPEED = float(p["top_speed"])
     MIN_SPEED = min(float(SET.flight["min_speed"]), MAX_SPEED * 0.5)
@@ -1249,14 +1263,36 @@ class Steer:
                 err = yaw_about(self.head, h, up)
                 if abs(err) > math.pi - 0.05 and math.copysign(1.0, err) != self.yaw_sign:
                     err = self.yaw_sign * (2 * math.pi - abs(err))
-                step = err * ease(dt, CAM_SMOOTH) * x * x * (3 - 2 * x)
-                step = max(-YAW_RATE_MAX * dt, min(YAW_RATE_MAX * dt, step))
+                if SHIP_FEEL and dt > 1e-4:
+                    # AeroPak: a damped turn rate (eases in and out), capped at the fighter's turn rate
+                    want_r = err * ease(dt, HEAD_SMOOTH) * x * x * (3 - 2 * x) / dt
+                    want_r = max(-YAW_RATE_MAX, min(YAW_RATE_MAX, want_r))
+                    self.yaw_rate = getattr(self, "yaw_rate", 0.0)
+                    self.yaw_rate += (want_r - self.yaw_rate) * ease(dt, HEAD_RATE_SMOOTH)
+                    step = self.yaw_rate * dt
+                    if step * err < 0.0 or abs(step) > abs(err):
+                        step = err if step * err > 0.0 else 0.0
+                        self.yaw_rate = step / dt
+                else:
+                    step = err * ease(dt, CAM_SMOOTH) * x * x * (3 - 2 * x)
+                    step = max(-YAW_RATE_MAX * dt, min(YAW_RATE_MAX * dt, step))
                 if abs(step) > 1e-6:
                     self.yaw_sign = math.copysign(1.0, step)
                 self.head = turn_about(self.head, step, up)
             pt = max(-PITCH_LIMIT, min(PITCH_LIMIT, math.atan2(d, s))) if true_view else 0.0
-            gap = (pt - self.pitch) * ease(dt, CAM_SMOOTH)
-            self.pitch += max(-PITCH_RATE_MAX * dt, min(PITCH_RATE_MAX * dt, gap))
+            if SHIP_FEEL and dt > 1e-4:
+                err_p = pt - self.pitch
+                want_r = max(-PITCH_RATE_MAX, min(PITCH_RATE_MAX, err_p * ease(dt, HEAD_SMOOTH) / dt))
+                self.pitch_rate = getattr(self, "pitch_rate", 0.0)
+                self.pitch_rate += (want_r - self.pitch_rate) * ease(dt, HEAD_RATE_SMOOTH)
+                gap = self.pitch_rate * dt
+                if gap * err_p < 0.0 or abs(gap) > abs(err_p):
+                    gap = err_p if gap * err_p > 0.0 else 0.0
+                    self.pitch_rate = gap / dt
+                self.pitch += gap
+            else:
+                gap = (pt - self.pitch) * ease(dt, CAM_SMOOTH)
+                self.pitch += max(-PITCH_RATE_MAX * dt, min(PITCH_RATE_MAX * dt, gap))
         if self.head is None:
             if view is None:
                 return None, None, None
@@ -1392,11 +1428,22 @@ def fly_step(v, dt, fwd, right, cam_up, up, fw, st, cl, boost, drag_k=1.0, drags
             drag = (DRAG_THRUST * planar + DRAG_THRUST_UP * vert) / (planar + vert)
         else:
             drag = DRAG_COAST
+        a0_ = float(np.dot(v, fwd))
         nv = v * math.exp(-drag * drag_k * dt)
         ahead = float(np.dot(nv, fwd))
         if fw < 0 and ahead > 2.0 and drags is None:
             nv = nv + fwd * ahead * (math.exp(-(BRAKE_DRAG - drag) * dt) - 1.0)
         nv = nv + want * dt
+        acc_ = SHIP_ACCEL.get(CUR_ENV) if SHIP_FEEL else None
+        if acc_ and fw > 0 and CUR_ENV != "water":
+            # AeroPak: ship-style speed along your heading: the same top speed as before (thrust / drag),
+            # reached at the ship's thrust with a soft arrival, and extra speed bled off at OverspeedBrake
+            vt_ = THRUST_FWD * k_ * fw / max(1e-3, drag * drag_k)
+            if a0_ < vt_:
+                a1_ = a0_ + min((acc_[1] if boost > 1.01 else acc_[0]) * dt, (vt_ - a0_) * ease(dt, SHIP_ARRIVE))
+            else:
+                a1_ = vt_ + (a0_ - vt_) * math.exp(-SHIP_OVERSPEED * drag_k * dt)
+            nv = nv + fwd * (a1_ - float(np.dot(nv, fwd)))
         if side_level and fw == 0 and st:
             sv_ = float(np.dot(nv, right))
             if sv_ * st > HOVER_STRAFE_MAX:
@@ -2204,6 +2251,7 @@ def main():
             dive = False
             burn_was = burning = False
             speedfx.update(dt, 0.0, 0.0)
+            speedfx.level_cam(False)
             water_cam.update(False)
         hud(on, burning or sonic > 0 or cruise, ab_fuel, ab_locked, boom.meter,
             max(sonic, cruise_fx),
@@ -3655,9 +3703,10 @@ def main():
                                             "land and double-tap Space again") + ")", flush=True)
                 continue
             warp_amt_ = cruise_fx * min(1.0, (float(np.linalg.norm(v)) / CRUISE_MAX) ** 0.35) if cruise_fx > 0 else 0.0
+            speedfx.level_cam(bool(SET.camera.get("level_camera", True)) and not water)
             if str(SET.effects.get("style", "minimal")).lower() == "minimal":
                 # AeroPak: the minimal style: only the camera easing back with speed, and a light blur
-                top_ = max(1.0, MAX_SPEED * MPS_LEVEL)
+                top_ = max(1.0, MAX_SPEED * (THRUST_FWD / 18.0 / SPACE_DRAG_THRUST if space else MPS_LEVEL))
                 speedfx.update_speed(dt, 1.6 if cruise else float(np.linalg.norm(v)) / top_)
             else:
                 speedfx.update(dt, 1.0 if dive else 0.0, 1.0 if burning else 0.0, sonic_fx, max(cruise_fx * 0.5, warp_amt_))
