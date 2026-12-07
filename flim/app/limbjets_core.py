@@ -5123,7 +5123,7 @@ def _map_export(st):
         _struct.pack_into("<I3f", buf, 16 + 16 * i, k, x, y, z)
     _MAPSHM[:len(buf)] = bytes(buf)
 SPACE_UNFOLD = False
-SPACE_ROOT_CORR = False
+SPACE_ROOT_CORR = True  # AeroPak: on: subtracts the stock animation's extra torso bend (FLIM's anims are moved out)
 UNFOLD_MAX = 80.0
 def _node_parent(h):
     import nmspy.data.types as nms_
