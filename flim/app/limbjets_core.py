@@ -3718,7 +3718,7 @@ def _solve_arm(st, hs, tgt, w):
     return None
 def _tool_model(st):
     h = getattr(st, "tool_h", None)
-    if h and _node_matrix(h):
+    if h and _node_matrix(h) and getattr(st, "tool_tree_logged", False) and getattr(st, "tool_extra", None):
         return h
     st.tool_h = None
     try:
@@ -3738,12 +3738,28 @@ def _tool_model(st):
             nm = nms_.Engine.GetNodeName(_tk(c))
             nm = nm.decode(errors="replace") if isinstance(nm, bytes) else str(nm)
             if nm.upper().endswith("MULTITOOL.SCENE.MBIN"):
+                if not getattr(st, "tool_tree_logged", False):  # AeroPak: what the multitool scene holds
+                    st.tool_tree_logged = True
+                    try:
+                        def _nm(h_):
+                            x_ = nms_.Engine.GetNodeName(_tk(h_))
+                            return x_.decode(errors="replace") if isinstance(x_, bytes) else str(x_)
+                        log.info(f"multitool scene under {_nm(top)}: {nm} -> " + ", ".join(
+                            f"{_nm(k)}[{','.join(_nm(k2) for k2 in list(children(k))[:6])}]" for k in children(c)))
+                    except Exception as e_:
+                        log.info(f"multitool scene unreadable {e_!r}")
+                found_ = None
+                st.tool_extra = []
                 for c2 in children(c):
                     n2 = nms_.Engine.GetNodeName(_tk(c2))
                     n2 = n2.decode(errors="replace") if isinstance(n2, bytes) else str(n2)
-                    if n2.startswith("_MultiTool"):
-                        st.tool_h = c2
-                        return c2
+                    if n2.startswith("_MultiTool") and found_ is None:
+                        found_ = c2
+                    elif n2 == "GunRoot":
+                        st.tool_extra.append(c2)  # AeroPak: the tool's visible parts hang off its gun joint
+                if found_ is not None:
+                    st.tool_h = found_
+                    return found_
     except Exception:
         pass
     return None
@@ -3964,11 +3980,14 @@ def _fire_poses(st):
         log.info(f"multitool: {'hide' if hide else 'show'} (flags {fl}, weapon {'yes' if w_obj else 'no'}, "
                  f"model {'found' if tool else 'NOT found'})")
     if tool:
+        hs_ = [tool] + list(getattr(st, "tool_extra", None) or [])
         if hide:
-            act(_tk(tool), False)
+            for h_ in hs_:
+                act(_tk(h_), False)
             st.tool_hidden = True
         elif getattr(st, "tool_hidden", False):
-            act(_tk(tool), True)
+            for h_ in hs_:
+                act(_tk(h_), True)
             st.tool_hidden = False
     now = time.perf_counter()
     dt = min(0.1, now - getattr(st, "fp_t", now))
@@ -3979,7 +3998,9 @@ def _fire_poses(st):
             kind = FIRE_POSES.get(ctypes.c_int32.from_address(w_obj + WEAPON_SEL).value)
         except Exception:
             kind = None
-    firing = on and kind and (bool(_raw_key(0x01) & 0x8000) or _pad_read()[4] > 0.5) and _fg()
+    # AeroPak: flying, R2 thrusts: the blaster is Cross (the flight script's injected fire bit 8), not the trigger
+    firing = on and kind and (bool(_raw_key(0x01) & 0x8000) or bool(_pad_read()[5] & 8)
+                              or (not fl & ARMS_FLY and _pad_read()[4] > 0.5)) and _fg()
     if firing:
         st.fp_last, st.fp_kind = now, kind
     want = 1.0 if (on and now - getattr(st, "fp_last", -9.0) < POSE_HOLD) else 0.0
