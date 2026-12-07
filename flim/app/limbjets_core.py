@@ -4516,7 +4516,7 @@ SPACE_EXTRA_TC = 0.25  # AeroPak: s, smoothing of the stock animation's extra be
 SPACE_P_TC = 0.7     # AeroPak: s, the space lean's glide toward its target
 SPACE_P_RATE = 35.0  # deg/s at most
 HOVER_FACE_CAM = (-20.0, 70.0)  # AeroPak: deg the space hover may lean back / in to stand upright on screen (None = off)
-LEAN_DIAG = True  # AeroPak: log the lean's parts (temporary, to find the teeter)
+LEAN_DIAG = False  # AeroPak: log the lean's parts (on to chase a teeter)
 BRAKE_PITCH_MAX = 72.0  # AeroPak: the most you lean forward while braking (90 = flat; above = head down)
 TURN_ARM_ACC = 25.0     # sideways acceleration (m/s^2) at which the inside arm is fully out in a turn
 TURN_ARM_OUT = 0.55
