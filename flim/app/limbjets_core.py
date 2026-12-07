@@ -2019,6 +2019,7 @@ THR_FMT = "<dffffI"
 THR_AHEAD, THR_REVERSING, THR_BRAKING, THR_SPACE = 1, 2, 4, 8
 THR_CRUISE, THR_SUSPENDED, THR_FLYING = 16, 64, 128
 THR_SKIM = 256
+THR_FWD_FLIGHT = 512  # AeroPak: pulled, warping or boosting: always the flight position
 THR_CHARGE = 32  # AeroPak: boost held or the warp charging: the body leans into forward flight
 THR_STALE = 0.5
 QUARTER_PITCH = 45.0
@@ -3147,8 +3148,10 @@ def pose(st, comp, flying):
             vfs_ = getattr(st, "sp_vf", 0.0)
             vfs_ += (max(0.0, _dot(vel, fwd)) - vfs_) * (1.0 - math.exp(-dt / SPACE_LEAN_EASE))
             st.sp_vf = vfs_
+            thr_f_ = _throttle()
+            ff_ = thr_f_ is not None and bool(thr_f_[4] & THR_FWD_FLIGHT)  # AeroPak: pulled / warping / boosting
             x_, v_ = _cd(getattr(st, "sp_fly", 0.0), getattr(st, "sp_fly_v", 0.0),
-                         _smoothstep(vfs_, *SPACE_LEAN_SP), SPACE_LEAN_TC, dt)
+                         1.0 if ff_ else _smoothstep(vfs_, *SPACE_LEAN_SP), SPACE_LEAN_TC, dt)
             st.sp_fly, st.sp_fly_v = min(1.0, max(0.0, x_)), v_
         else:
             st.sp_vf = 0.0
@@ -3215,7 +3218,7 @@ def pose(st, comp, flying):
         kd = lambda vk: 1 if _key(vk) & 0x8000 else 0
         kf, ks, kv = kd(0x57) - kd(0x53), kd(0x44) - kd(0x41), kd(0x52) - kd(0x46)
         thr_c_ = _throttle()
-        if kf <= 0 and thr_c_ is not None and thr_c_[4] & THR_CHARGE:
+        if kf <= 0 and thr_c_ is not None and thr_c_[4] & (THR_CHARGE | THR_FWD_FLIGHT):
             kf = 1  # AeroPak: boosting or charging the warp: into forward flight before you shoot off
         ve = _add(vel, _scale(st.pose_acc, ACC_LEAD))
         vf, vr, vu = _dot(ve, fwd), _dot(ve, right), _dot(ve, up)

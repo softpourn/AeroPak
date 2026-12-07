@@ -745,8 +745,8 @@ AP_GUARD = True        # in flight, the multitool can't shoot what AeroPull is a
 AP_PRESS_CONE = 25.0   # deg: what a Cross press still catches
 AP_SIGHT_EVERY = 0.1   # s between checks for a pull target in your sights
 AP_CONE = 15.0         # deg off your view to pick a target (a planet's whole disc counts)
-AP_TAU = 0.72          # s: pull speed = distance left / this (halves every 0.5 s near the end)
-AP_MAX = 66000.0       # m/s: the pulse drive's top speed
+AP_TAU = 3.0           # s: pull speed = distance left / this (halves every 0.5 s near the end)
+AP_MAX = 33000.0       # m/s: the pulse drive's top speed
 AP_W_UP = 2.0          # 1/s: the speed swells up smoothly (log-space spring, like the warp)
 AP_TURN = math.radians(30.0)  # rad/s it curves you toward the target (the ship's tag drag: 15-25)
 AP_PLANET_ALT = 3000.0  # m above the surface where a planet's pull lets go
@@ -761,7 +761,7 @@ def aeropull_share(d=None, w=0.0):
             _AEROPULL[0:40] = struct.pack("<4dd", time.perf_counter(), float(d[0]), float(d[1]), float(d[2]), float(w))
     except Exception:
         pass
-def aeropull_targets(me):
+def aeropull_targets(me, near_ok=False):
     """AeroPak: what AeroPull can take you to from here: dicts with name, kind, aim (world point to aim at),
     size (m, for the aim cone), pts (waypoints, last = where it lets go), axis (entry direction or None)."""
     out = []
@@ -770,7 +770,7 @@ def aeropull_targets(me):
         for c, r in ob[1]:
             cw = me + c
             dc = float(np.linalg.norm(c))
-            if dc - r < AP_PLANET_ALT * 1.5:
+            if dc - r < AP_PLANET_ALT * 1.5 and not near_ok:
                 continue
             stop = cw - c / dc * (r + AP_PLANET_ALT)
             out.append(dict(name="planet", kind="planet", aim=cw, size=r, pts=[stop], axis=None))
@@ -3228,6 +3228,14 @@ def main():
             # AeroPak: L2 is a brake to a stop, never reverse (pull the stick back or turn around for that)
             lt_ = (PAD._val(PAD.cfg.get("throttle_down") or ()) if (PAD.enabled and PAD.active and on
                                                                      and not kb_("W", "S")) else 0.0)
+            if lt_ <= 0.05 and fw < -0.05 and PAD.enabled and PAD.active and on and not kb_("W", "S"):
+                # AeroPak: the stick pulled back brakes while you're moving forward; it reverses only once stopped
+                try:
+                    cf_ = cam_axes()[0]
+                    if cf_ is not None and float(np.dot(v, cf_)) > 3.0:
+                        lt_ = min(1.0, -fw)
+                except Exception:
+                    pass
             if lt_ > 0.05:
                 fw = max(fw, 0.0) if PAD._val(PAD.cfg.get("throttle_up") or ()) > 0.05 else (0.0 if fw < 0 else fw)
                 v = v * math.exp(-LT_BRAKE * lt_ * dt)
@@ -3706,7 +3714,7 @@ def main():
             if ap is not None:
                 try:
                     me_ap = rd(player + 0x360)
-                    tg_ = next((t for t in aeropull_targets(me_ap) if t["kind"] == ap["t"]["kind"]
+                    tg_ = next((t for t in aeropull_targets(me_ap, True) if t["kind"] == ap["t"]["kind"]
                                 and (t["kind"] != "planet" or abs(t["size"] - ap["t"]["size"]) < 0.01 * ap["t"]["size"])),
                                None)
                 except Exception:
@@ -4278,7 +4286,8 @@ def main():
         PAD_SHARE.write(PAD, 0, force=force_, suppress=supp_, act=ROUTE.bits(now) | (xpad.PAD_ACT["fire"] if BLAST[0] else 0))
         thr_fl_ = ((8 if space else 0) | (16 if cruise else 0) | (64 if suspended else 0)
                    | (256 if on and skimming else 0)
-                   | (32 if on and (ip_charge or (down("SHIFT") and not cruise and fw > 0)) else 0))  # AeroPak: charging: lean in
+                   | (32 if on and (ip_charge or (down("SHIFT") and not cruise and fw > 0)) else 0)  # AeroPak: charging: lean in
+                   | (512 if on and (ap is not None or cruise or pull is not None or speed_frac > 1.05) else 0))  # AeroPak: flight pose
         if on and THROTTLE_MODE:
             if reversing:
                 thr_fl_ |= 2
