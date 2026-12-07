@@ -754,6 +754,7 @@ AP_MAX = 33000.0       # m/s: the pulse drive's top speed
 AP_W_UP = 2.0          # 1/s: the speed swells up smoothly (log-space spring, like the warp)
 AP_TURN = math.radians(30.0)  # rad/s it curves you toward the target (the ship's tag drag: 15-25)
 AP_PLANET_ALT = 3000.0  # m above the surface where a planet's pull lets go
+AP_AROUND = 2200.0     # m out to the side when the entrance is on the far side
 AP_LINEUP = 1500.0     # m out along an entrance's axis: the line-up point before the last stretch
 AP_END = {"planet": 600.0, "station": 25.0, "freighter": 12.0, "anomaly": 25.0}  # AeroPak: orbitals = a landing: ease in slow, like a ship pulled into a hangar  # m/s when it lets go
 _AEROPULL = mmap.mmap(-1, 64, tagname="IronManFlightAeroPull")
@@ -784,15 +785,22 @@ def aeropull_targets(me, near_ok=False):
         ax = R_[2]  # the mouth faces +z: you go in along -z
         mouth = O_ + R_.T @ np.array(plug_)
         catch = mouth + ax * (0.5 * (ST_CATCH[0] + ST_CATCH[1]))
-        out.append(dict(name="the space station", kind="station", aim=mouth, size=300.0,
-                        pts=[mouth + ax * AP_LINEUP, catch], axis=-ax))
+        pts_ = [mouth + ax * AP_LINEUP, catch]
+        rel_s = me - O_
+        if float(rel_s @ ax) < AP_LINEUP * 0.5:  # AeroPak: behind or beside it: go around, not through
+            side_ = rel_s - ax * float(rel_s @ ax)
+            sn_ = float(np.linalg.norm(side_))
+            side_ = side_ / sn_ if sn_ > 1.0 else R_[0]
+            pts_ = [O_ + side_ * AP_AROUND + ax * float(max(0.0, rel_s @ ax)), O_ + side_ * AP_AROUND + ax * AP_LINEUP] + pts_
+        out.append(dict(name="the space station", kind="station", aim=mouth, look=np.asarray(O_, dtype=float), size=400.0,
+                        pts=pts_, axis=-ax))
     fr = freighter()
     if fr is not None:
         O_, R_, dz_, dy_, xs_ = fr
         if xs_:
             x_ = min(xs_, key=lambda x0: abs(float((R_ @ (me - O_))[0]) - x0))
             door = O_ + R_.T @ np.array([x_, dy_, dz_ + FR_WALL])
-            out.append(dict(name="the freighter's hangar", kind="freighter", aim=door, size=150.0,
+            out.append(dict(name="the freighter's hangar", kind="freighter", aim=door, look=np.asarray(O_, dtype=float), size=700.0,
                             pts=[door - R_[2] * AP_LINEUP, door - R_[2] * 25.0], axis=R_[2]))
     dt_ = dock_tunnel()
     if dt_ is not None:
@@ -879,14 +887,17 @@ def aeropull_pick(me, look, cone=None):
     cone0 = AP_CONE if cone is None else cone
     best = None
     for t in aeropull_targets(me):
-        d = t["aim"] - me
+        d = t.get("look", t["aim"]) - me
         n = float(np.linalg.norm(d))
         if n < 1.0:
             continue
         ang = math.degrees(math.acos(max(-1.0, min(1.0, float(look @ d) / n))))
         cone = max(cone0, math.degrees(math.atan2(t["size"], n)))
-        if ang <= cone and (best is None or ang < best[0]):
-            best = (ang, t)
+        if ang <= cone:
+            # AeroPak: a station / freighter / the Anomaly in your sights wins over the planet behind it
+            key_ = (0 if t["kind"] != "planet" else 1, ang)
+            if best is None or key_ < best[0]:
+                best = (key_, t)
     return best[1] if best else None
 ARRIVAL_CONE = math.cos(math.radians(25.0))
 ARRIVAL_MIN_SPEED = 50.0
@@ -3729,6 +3740,9 @@ def main():
                     status("AeroPull let go (lost the target)")
                     ap = None
                 else:
+                    n_old_, n_new_ = len(ap["t"]["pts"]), len(tg_["pts"])
+                    if n_new_ != n_old_:  # AeroPak: the path changed shape (around the station): keep the place from the end
+                        ap["i"] = max(0, n_new_ - (n_old_ - ap["i"]))
                     ap["t"] = tg_
                     cruise_lvl, ip_auto = 0.0, None
                     pts_ = tg_["pts"]
