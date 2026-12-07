@@ -3032,7 +3032,9 @@ def main():
                         and SET.flight["afterburner_mode"] == "hold"):
                     # AeroPak: holding boost flies at full boost speed from any throttle (a hover included),
                     # like a ship's boost; letting go eases back to the throttle's speed
-                    SPEED, fw = MAX_SPEED, 1.0
+                    # (boost goes the way you're moving: climbing or descending with no forward throttle
+                    # boosts straight up or down; otherwise forward)
+                    SPEED, fw = MAX_SPEED, (fw if (cl != 0 and fw <= 0) else 1.0)
             if space:
                 rk, st = st, 0
                 roll_v += max(-SPACE_ROLL_ACC * dt, min(SPACE_ROLL_ACC * dt, rk * SPACE_ROLL_RATE - roll_v))
@@ -3866,7 +3868,7 @@ def main():
         PAD_SHARE.write(PAD, 0, force=force_, suppress=supp_, act=ROUTE.bits(now))
         thr_fl_ = ((8 if space else 0) | (16 if cruise else 0) | (64 if suspended else 0)
                    | (256 if on and skimming else 0)
-                   | (32 if on and (ip_charge or (down("SHIFT") and not cruise)) else 0))  # AeroPak: charging: lean in
+                   | (32 if on and (ip_charge or (down("SHIFT") and not cruise and fw > 0)) else 0))  # AeroPak: charging: lean in
         if on and THROTTLE_MODE:
             if reversing:
                 thr_fl_ |= 2
