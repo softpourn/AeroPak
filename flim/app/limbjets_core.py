@@ -3340,6 +3340,17 @@ def pose(st, comp, flying):
         if sup is not None:
             if not (kf or ks or kv):
                 P = IDLE_PITCH * (1.0 - getattr(st, "arms", 0.0))
+            if kf <= 0 and HOVER_FACE_CAM:
+                # AeroPak: hovering in space the body stands upright as you see it, you behind it: lean by the
+                # camera's pitch against the body's up (looking down 60 deg = lean 60 deg in). Open loop (the
+                # camera, not the drawn body), so it can't rock the body like the old line servo
+                try:
+                    cf_h_ = _cam_frame()
+                    if cf_h_ is not None:
+                        el_h_ = math.degrees(math.asin(max(-1.0, min(1.0, _dot(cf_h_[0], up)))))
+                        P += max(HOVER_FACE_CAM[0], min(HOVER_FACE_CAM[1], -el_h_))
+                except Exception:
+                    pass
             st.flip = False
             # AeroPak: in space the lean glides: throttle / brake changes can't whip the body (the teeter)
             ps_ = getattr(st, "space_p", None)
@@ -4403,6 +4414,7 @@ def _point_joint(st, j, PW, child, tdir, w):
 SPACE_EXTRA_TC = 0.25  # AeroPak: s, smoothing of the stock animation's extra bend correction
 SPACE_P_TC = 0.7     # AeroPak: s, the space lean's glide toward its target
 SPACE_P_RATE = 35.0  # deg/s at most
+HOVER_FACE_CAM = (-20.0, 70.0)  # AeroPak: deg the space hover may lean back / in to stand upright on screen (None = off)
 LEAN_DIAG = True  # AeroPak: log the lean's parts (temporary, to find the teeter)
 BRAKE_PITCH_MAX = 72.0  # AeroPak: the most you lean forward while braking (90 = flat; above = head down)
 TURN_ARM_ACC = 25.0     # sideways acceleration (m/s^2) at which the inside arm is fully out in a turn
