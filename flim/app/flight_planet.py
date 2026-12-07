@@ -4584,6 +4584,11 @@ def main():
 _QUIT = [False]
 EXIT_CODE = [0]
 def _cleanup():
+    try:  # AeroPak: a second Ctrl-C mid-cleanup used to cut it short and leave the game's values written
+        import signal as _sig
+        _sig.signal(_sig.SIGINT, _sig.SIG_IGN)
+    except Exception:
+        pass
     if not _QUIT[0]:
         _QUIT[0] = True
         time.sleep(0.05)
