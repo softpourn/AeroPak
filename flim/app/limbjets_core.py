@@ -2609,8 +2609,9 @@ SPACE_FLY_IN, SPACE_FLY_OUT = 0.2, 0.35
 # AeroPak: in space the lean follows your smoothed forward speed (like the arms' speed stages), not the
 # thrust key: upright at a hover, easing to nearly flat as you speed up, and back as you slow
 SPACE_LEAN_SP = (15.0, 220.0)   # m/s forward where the lean starts, and where it's full
-SPACE_LEAN_EASE = 0.8           # s: the forward speed it reads lags your real speed (same as POSE_SP_EASE)
-SPACE_LEAN_TC = 0.6             # s: the lean's own critically damped ease on top
+SPACE_LEAN_EASE = 0.3           # s: the forward speed it reads lags your real speed (was 0.8: you sped off upright)
+SPACE_LEAN_TC = 0.3             # s: the lean's own critically damped ease on top (was 0.6)
+SPACE_LEAN_THR = (0.05, 0.6)    # AeroPak: throttle where the lean starts / is full: it leans as you thrust
 SPACE_LEAN_MAX = 80.0           # deg from upright at full speed (planet flight is 88)
 PARAMS = 0x8C0
 F16 = ctypes.c_float * 16
@@ -3262,8 +3263,10 @@ def pose(st, comp, flying):
             st.sp_vf = vfs_
             thr_f_ = _throttle()
             ff_ = thr_f_ is not None and bool(thr_f_[4] & THR_FWD_FLIGHT)  # AeroPak: pulled / warping / boosting
-            x_, v_ = _cd(getattr(st, "sp_fly", 0.0), getattr(st, "sp_fly_v", 0.0),
-                         1.0 if ff_ else _smoothstep(vfs_, *SPACE_LEAN_SP), SPACE_LEAN_TC, dt)
+            tgt_ = 1.0 if ff_ else _smoothstep(vfs_, *SPACE_LEAN_SP)
+            if thr_f_ is not None and thr_f_[0] > 0.0 and not thr_f_[4] & THR_BRAKING:
+                tgt_ = max(tgt_, _smoothstep(thr_f_[0], *SPACE_LEAN_THR))  # AeroPak: no engine lag: lean as you thrust
+            x_, v_ = _cd(getattr(st, "sp_fly", 0.0), getattr(st, "sp_fly_v", 0.0), tgt_, SPACE_LEAN_TC, dt)
             st.sp_fly, st.sp_fly_v = min(1.0, max(0.0, x_)), v_
         else:
             st.sp_vf = 0.0
@@ -4436,6 +4439,11 @@ def _level_head(st, dt):
     if pl_:
         try:
             gu_, gn_ = _norm(_v(pl_ + 0x320))
+            thr_h_ = _throttle()
+            if thr_h_ is not None and thr_h_[4] & 8:  # AeroPak: in space "level" is the camera's up, not the
+                cf_hd_ = _cam_frame()                 # game's (that made the upright body gaze up)
+                if cf_hd_ is not None:
+                    gu_, gn_ = cf_hd_[1], 1.0
             if gn_ > 0.5:
                 ang_ = math.acos(max(-1.0, min(1.0, _dot(spine_up, gu_))))
                 tdir = _slerp_dir(spine_up, gu_, min(1.0, math.radians(HEAD_BEND) / max(ang_, 1e-4)))
@@ -4513,8 +4521,8 @@ def _point_joint(st, j, PW, child, tdir, w):
     last[j] = list(out)
     return W2
 SPACE_EXTRA_TC = 0.25  # AeroPak: s, smoothing of the stock animation's extra bend correction
-SPACE_P_TC = 0.7     # AeroPak: s, the space lean's glide toward its target
-SPACE_P_RATE = 35.0  # deg/s at most
+SPACE_P_TC = 0.3     # AeroPak: s, the space lean's glide toward its target (was 0.7)
+SPACE_P_RATE = 120.0  # deg/s at most (was 35: 80 deg took 2.3 s, so you sped off upright)
 HOVER_FACE_CAM = (-20.0, 70.0)  # AeroPak: deg the space hover may lean back / in to stand upright on screen (None = off)
 LEAN_DIAG = False  # AeroPak: log the lean's parts (on to chase a teeter)
 BRAKE_PITCH_MAX = 72.0  # AeroPak: the most you lean forward while braking (90 = flat; above = head down)
