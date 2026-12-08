@@ -52,9 +52,12 @@ LEVEL_CAM = True
 # below SHAKE_FLOOR x stock (barely there at a hover), back to the game's own at speed. The rest stay stock.
 SHAKE_ON = True
 SHAKE_TABLE = G + 0x4A00
-SHAKE_STOCK = {"JETPACK": 1.0}
-SHAKE_AT_SPEED = {"JETPACK": 1.0}  # x stock, full speed
+SHAKE_STOCK = {"JETPACK": 1.0, "ROCKETBOOTS": 500.0}  # fallbacks; the game's own values are read at start
+# AeroPak: ROCKETBOOTS ships at strength 500 (JETPACK 1); flying in an atmosphere the game ran it (rocket boots were
+# switched on by the old AeroSkimJetpack mod) and shook the camera wildly. Flying it stays at ~JETPACK strength.
+SHAKE_AT_SPEED = {"JETPACK": 1.0, "ROCKETBOOTS": 0.004}  # x stock, at boost / warp speed
 SHAKE_FLOOR = 0.1  # never 0
+SHAKE_FLOORS = {"ROCKETBOOTS": 0.0005}  # x stock at a hover (never 0)
 SHAKE_FROM = (0.9, 1.3)   # speed / top speed: where the shake starts, and where it's full (boost reaches it)
 SHAKE_EASE = 0.5           # s
 LEVEL_FIELDS = ((CAM + 0x80, 0.0),    # OffsetY: the look point's height (game -0.6)
@@ -267,6 +270,9 @@ class SpeedFX:
                     nm = self.pm.read_bytes(ptr + i * 0xC0 + 0x70, 16).split(bytes(1))[0].decode("ascii", "replace")
                     if nm in SHAKE_STOCK:
                         ent[nm] = ptr + i * 0xC0 + 0xA0
+                        v_ = self.pm.read_float(ent[nm])
+                        if math.isfinite(v_) and v_ >= SHAKE_STOCK[nm] * 0.5:  # not one we lowered (a crash)
+                            SHAKE_STOCK[nm] = v_
         except Exception:
             ent = {}
         self._shake_ent = ent
@@ -298,7 +304,7 @@ class SpeedFX:
         k = 0.0 if k < 0.005 else (1.0 if k > 0.995 else k)
         for nm, a in ent.items():
             try:
-                self.pm.write_float(a, SHAKE_STOCK[nm] * max(SHAKE_FLOOR, SHAKE_AT_SPEED[nm] * k))
+                self.pm.write_float(a, SHAKE_STOCK[nm] * max(SHAKE_FLOORS.get(nm, SHAKE_FLOOR), SHAKE_AT_SPEED[nm] * k))
             except Exception:
                 pass
         self._shake_on, self._shake_k, self._shake_w = True, k, k

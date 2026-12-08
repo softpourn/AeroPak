@@ -24,3 +24,11 @@ flim/app/*.flag
 flim/app/*.pkl
 
 flim/app/watercam_stock.bin
+
+# Local-only: backups of parts removed from the mod, deployed copies, rotated logs, session settings
+backup/
+deploy/AeroSkimSuit/
+deploy/Start_AeroSkim_Flight.bat
+flim/app/*.old.txt
+flim/app/*.prev.txt
+flim/settings.*.ini

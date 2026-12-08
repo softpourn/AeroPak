@@ -1970,6 +1970,65 @@ def _vib_update(d):
         if not _SI.get("vib_err"):
             _SI["vib_err"] = True
             log.info(f"controller: rumble filter failed {e_!r}")
+# AeroPak: while flying, the game doesn't see the left stick pulled back (Steam Input GetAnalogActionData, slot 21,
+# action "Move"): it played its own back-drift spacewalk animation, folding the torso ~50 deg forward, so braking with
+# the stick teetered while L2 didn't. AeroPak reads the stick itself, so stick braking / reversing still work.
+STICK_BACK_HIDE = True
+SI_ANALOG = (20, 21)  # GetAnalogActionHandle, GetAnalogActionData
+def _ana_install(d):
+    a = d.get("ana")
+    if a is not None:
+        return a
+    d["ana"] = False
+    sc_ = k32.GetModuleHandleW("steamclient64.dll")
+    hmod = ctypes.c_void_p()
+    slot = d["vt"] + 8 * SI_ANALOG[1]
+    orig = c_uint64.from_address(slot).value
+    if not sc_ or not k32.GetModuleHandleExW(6, ctypes.c_void_p(orig), ctypes.byref(hmod)) or hmod.value != sc_:
+        log.info("controller: Steam Input's analog slot isn't where it should be -- the stick isn't filtered")
+        return False
+    get_h = _si_fn(d["vt"], SI_ANALOG[0], ctypes.c_uint64, ctypes.c_char_p)
+    mv_ = get_h(d["it"], b"Move")
+    ft = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64)
+    fn = ft(orig)
+    ctrls = (ctypes.c_uint64 * 16)()
+    if not mv_ or d["get_ctrls"](d["it"], ctypes.addressof(ctrls)) <= 0:
+        log.info("controller: no Move action / controller yet -- the stick isn't filtered")
+        d.pop("ana")
+        return False
+    buf = (ctypes.c_ubyte * 32)(*([0xAA] * 32))
+    r = fn(d["it"], ctypes.addressof(buf), ctrls[0], mv_)
+    mode_ = ctypes.c_int32.from_address(ctypes.addressof(buf)).value
+    if r != ctypes.addressof(buf) or not 0 <= mode_ < 64 or buf[12] > 1:
+        log.info(f"controller: GetAnalogActionData isn't as expected (mode {mode_}, active {buf[12]}) -- "
+                 "the stick isn't filtered")
+        return False
+    def thunk(this, ret, ctrl, act, _fn=fn, _mv=mv_, _d=d):
+        r_ = _fn(this, ret, ctrl, act)
+        try:
+            if (act == _mv and ret and STICK_BACK_HIDE and _flag.get("want") and _si_ctx_ok(_d, ctrl)):
+                y_ = ctypes.c_float.from_address(ret + 8)
+                if y_.value < 0.0:
+                    y_.value = 0.0
+        except Exception:
+            pass
+        return r_
+    cb = ft(thunk)
+    e = dict(slot=slot, orig=orig, cb=cb, cb_addr=ctypes.cast(cb, ctypes.c_void_p).value, fn=fn)
+    d["ana"] = e
+    _si_hook(e, True)
+    def _unhook(_slot=slot, _orig=orig, _vp=k32.VirtualProtect):
+        try:
+            o_ = ctypes.c_uint32()
+            if _vp(ctypes.c_void_p(_slot), 8, 0x04, ctypes.byref(o_)):
+                ctypes.c_uint64.from_address(_slot).value = _orig
+                _vp(ctypes.c_void_p(_slot), 8, o_.value, ctypes.byref(ctypes.c_uint32()))
+        except Exception:
+            pass
+    import atexit as _atexit_ana
+    _atexit_ana.register(_unhook)
+    log.info("controller: flying, the game doesn't see the stick pulled back (no back-drift animation)")
+    return e
 def _si_update(now):
     if now < _SI["next_t"]:
         return
@@ -1997,6 +2056,14 @@ def _si_update(now):
                 return
         d["logic"] = _si_logic
         _vib_update(d)
+        try:
+            e_a = _ana_install(d)
+            if e_a:
+                _si_hook(e_a, STICK_BACK_HIDE)
+        except Exception as e_:
+            if not _SI.get("ana_err"):
+                _SI["ana_err"] = True
+                log.info(f"controller: stick filter failed {e_!r}")
         if not _SI["act_h"]:
             _SI["act_h"] = {h_: bit for h_, bit in ((d["digital"](d["it"], nm.encode()), bit) for nm, bit in PAD_ACT)
                             if h_}
@@ -2612,7 +2679,7 @@ SPACE_LEAN_SP = (15.0, 220.0)   # m/s forward where the lean starts, and where i
 SPACE_LEAN_EASE = 0.3           # s: the forward speed it reads lags your real speed (was 0.8: you sped off upright)
 SPACE_LEAN_TC = 0.3             # s: the lean's own critically damped ease on top (was 0.6)
 SPACE_LEAN_THR = (0.05, 0.6)    # AeroPak: throttle where the lean starts / is full: it leans as you thrust
-SPACE_LEAN_MAX = 80.0           # deg from upright at full speed (planet flight is 88)
+SPACE_LEAN_MAX = 65.0           # deg from upright at full speed (was 80 = the head guard's limit: it rocked)
 PARAMS = 0x8C0
 F16 = ctypes.c_float * 16
 def _v(a, n=3):
@@ -3333,6 +3400,10 @@ def pose(st, comp, flying):
         kd = lambda vk: 1 if _key(vk) & 0x8000 else 0
         kf, ks, kv = kd(0x57) - kd(0x53), kd(0x44) - kd(0x41), kd(0x52) - kd(0x46)
         thr_c_ = _throttle()
+        if sup is not None and thr_c_ is not None:
+            # AeroPak: in space forward / brake come from the throttle, so the left stick (sent as W / S) poses
+            # you exactly like R2 / L2 (the stick took the key path, tipped over and teetered)
+            kf = 1 if thr_c_[4] & THR_AHEAD else (-1 if thr_c_[4] & (THR_BRAKING | THR_REVERSING) else 0)
         if kf <= 0 and thr_c_ is not None and thr_c_[4] & (THR_CHARGE | THR_FWD_FLIGHT):
             kf = 1  # AeroPak: boosting or charging the warp: into forward flight before you shoot off
         ve = _add(vel, _scale(st.pose_acc, ACC_LEAD))
@@ -3436,7 +3507,8 @@ def pose(st, comp, flying):
                          f"dive {getattr(st, 'dive', 0.0):.2f} flare {getattr(st, 'flare', 0.0):.2f} "
                          f"q {getattr(st, 'q_w', 0.0):.2f} trim {getattr(st, 'sp_trim', 0.0):5.1f} "
                          f"line {getattr(st, 'sp_line', 0.0):5.1f} loc {(getattr(st, 'lean_loc', None) or [0, 0])[0]:5.1f} "
-                         f"extra {getattr(st, 'sp_extra', 0.0):5.1f} guard {getattr(st, 'head_guard', 0.0):5.1f}")
+                         f"extra {getattr(st, 'sp_extra', 0.0):5.1f} guard {getattr(st, 'head_guard', 0.0):5.1f} hov {getattr(st, 'hover_trim', 0.0):6.1f} "
+                         f"head w/spine/aim/anim {' '.join(f'{x_:5.1f}' for x_ in getattr(st, 'head_dbg', (0, 0, 0, 0)))}")
         st.flip = kf > 0 and P >= (NOSE_UNFLIP_P if getattr(st, "flip", False) else NOSE_FLIP_P)
         if getattr(st, "in_water", False):
             P = min(P, WATER_PITCH_MAX)
@@ -3497,6 +3569,20 @@ def pose(st, comp, flying):
                 g_ = max(0.0, g_ - HEAD_GUARD_RELAX * dt)
             st.head_guard = g_
             tf -= g_ if (m_ is None or m_ >= 0.0) else -g_
+            # AeroPak: hovering in space the game's floating animation lay the drawn body ~78 deg back (P -6, line
+            # -78: the top of the head faced the camera). A slow trim stands the drawn line upright (target
+            # HOVER_TRIM_TARGET) at a hover; it fades out once you move, so flight poses are untouched
+            ht_ = getattr(st, "hover_trim", 0.0)
+            hov_ = (not (kf or ks or kv) and abs(vf) < HOVER_TRIM_SPEED and abs(vu) < HOVER_TRIM_SPEED)
+            # planet: the camera looks down, so world-upright reads line == view; aim part way to facing the camera
+            htt_ = HOVER_TRIM_TARGET if sup is not None else getattr(st, "view_elev", 0.0) * HOVER_TRIM_PLANET_VIEW
+            if HOVER_TRIM and hov_ and m_ is not None:
+                ht_ += (m_ - htt_) * HOVER_TRIM_GAIN * min(dt, 0.05)
+                ht_ = max(-HOVER_TRIM_MAX, min(HOVER_TRIM_MAX, ht_))
+            elif not hov_:
+                ht_ *= math.exp(-dt / HOVER_TRIM_FADE)
+            st.hover_trim = ht_
+            tf -= ht_
         if ks and (not kf or (kf > 0 and _quarter_side(st))):
             tr = -(SPACE_STRAFE_BANK if sup is not None else STRAFE_BANK) * ks
         elif kf > 0:
@@ -4454,9 +4540,22 @@ def _level_head(st, dt):
     PW = _abs_full(par) if par else None
     if PW is None:
         return
+    def _hang_(a_, b_):  # head line vs the camera (deg, + = forward), like the drawn body line
+        cf_ = _cam_frame()
+        if not cf_:
+            return 0.0
+        v_, _n = _norm([b_[i] - a_[i] for i in range(3)])
+        return math.degrees(math.atan2(_dot(v_, cf_[0]), _dot(v_, cf_[1])))
+    try:
+        h0_ = _hang_(_abs_pos(head), _abs_pos(top))
+        s0_ = _hang_(_abs_pos(hips[0]), C)
+        t0_ = _hang_([0.0, 0.0, 0.0], tdir)
+    except Exception:
+        h0_ = s0_ = t0_ = 0.0
     Wn = _point_joint(st, neck, PW, head, tdir, e * 0.6)
     if Wn is not None:
         _point_joint(st, head, Wn, top, tdir, e)
+    st.head_dbg = (w, s0_, t0_, h0_)
 CAPE_CHAINS = tuple(tuple(f"cape_{c}0_{i}_jnt" for i in range(6)) for c in ("L", "C", "R"))
 CAPE_TIGHT_ON = False  # AeroPak: off: it fought the game's cape physics and glitched in flight
 CAPE_TIGHT = 0.8   # at top speed the cape lies this far toward flat along your back (1 = no flutter at all)
@@ -4524,7 +4623,7 @@ SPACE_EXTRA_TC = 0.25  # AeroPak: s, smoothing of the stock animation's extra be
 SPACE_P_TC = 0.3     # AeroPak: s, the space lean's glide toward its target (was 0.7)
 SPACE_P_RATE = 120.0  # deg/s at most (was 35: 80 deg took 2.3 s, so you sped off upright)
 HOVER_FACE_CAM = (-20.0, 70.0)  # AeroPak: deg the space hover may lean back / in to stand upright on screen (None = off)
-LEAN_DIAG = False  # AeroPak: log the lean's parts (on to chase a teeter)
+LEAN_DIAG = True  # AeroPak: log the lean's parts (on to chase a teeter)
 BRAKE_PITCH_MAX = 72.0  # AeroPak: the most you lean forward while braking (90 = flat; above = head down)
 TURN_ARM_ACC = 25.0     # sideways acceleration (m/s^2) at which the inside arm is fully out in a turn
 TURN_ARM_OUT = 0.55
@@ -5349,6 +5448,13 @@ def _map_export(st):
 # instead of tilting the root 52 deg less (that left the legs hanging and the torso folded: a jackknife).
 SPACE_UNFOLD = False
 HEAD_GUARD = True
+HOVER_TRIM = True
+HOVER_TRIM_TARGET = 0.0  # deg: the drawn hips->head line at a space hover (0 = upright as you see it)
+HOVER_TRIM_GAIN = 1.4    # 1/s (~0.7 s to settle; slow, so it can't rock)
+HOVER_TRIM_MAX = 100.0   # deg
+HOVER_TRIM_SPEED = 8.0   # m/s: a hover below this forward / up speed
+HOVER_TRIM_FADE = 0.3    # s: it fades as you move off
+HOVER_TRIM_PLANET_VIEW = 0.5  # planet hover target: 1 = world-upright, 0 = square to the camera
 HEAD_LIMIT = 80.0       # deg: the drawn hips->head line past this from upright (on screen) is too far
 HEAD_GUARD_GAIN = 8.0   # 1/s
 HEAD_GUARD_MAX = 120.0  # deg of lean it may take back
