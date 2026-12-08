@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { EXTERNAL_SCRIPTS } from './externalScripts.generated';
 
 export type FuelMode = 'infinite' | 'high-capacity' | 'balanced';
 export type FlightPose = 'iron-man' | 'superman';
@@ -771,6 +772,33 @@ import re
 import struct
 import time
 from dataclasses import dataclass
+import logging
+
+# Inside NMS.exe there is no stdout: print() output is discarded. pyMHF only captures the
+# logging module (NMS.py console + Binaries/logs/pymhf-*.log), so route print() there.
+_aeroskim_log = logging.getLogger("AeroSkim")
+
+
+_AEROSKIM_LOG_FILE = os.path.join(
+    os.environ.get("APPDATA") or os.path.expanduser("~"), "pymhf", "aeroskim_runtime.log"
+)
+try:
+    os.makedirs(os.path.dirname(_AEROSKIM_LOG_FILE), exist_ok=True)
+    with open(_AEROSKIM_LOG_FILE, "w", encoding="utf-8") as _f:
+        _f.write(time.strftime("%Y-%m-%d %H:%M:%S") + " [AeroSkim] runtime module imported\\n")
+except Exception:
+    pass
+
+
+def print(*args, sep=" ", **_kwargs):  # noqa: A001
+    msg = sep.join(str(a) for a in args)
+    _aeroskim_log.info(msg)
+    # Also write directly to our own file, independent of pyMHF's log routing.
+    try:
+        with open(_AEROSKIM_LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%H:%M:%S") + " " + msg + "\\n")
+    except Exception:
+        pass
 
 try:
     import nmspy.data.basic_types as basic
@@ -881,6 +909,13 @@ class _MemHelper:
     def module_bounds(self):
         if not self._k32:
             return 0, 0
+        # pyMHF already knows the main module's base and size; prefer that.
+        try:
+            import pymhf.core._internal as _pi
+            if _pi.BASE_ADDRESS and _pi.BASE_ADDRESS > 0 and _pi.SIZE_OF_IMAGE and _pi.SIZE_OF_IMAGE > 0:
+                return _pi.BASE_ADDRESS, _pi.BASE_ADDRESS + _pi.SIZE_OF_IMAGE
+        except Exception:
+            pass
         base = self._k32.GetModuleHandleW(None) or 0
         if not base:
             return 0, 0
@@ -888,7 +923,9 @@ class _MemHelper:
             pe = struct.unpack_from("<I", ctypes.string_at(base, 0x40), 0x3C)[0]
             if ctypes.string_at(base + pe, 4) != b"PE\\x00\\x00":
                 return 0, 0
-            size_of_image = struct.unpack_from("<I", ctypes.string_at(base + pe + 24, 64), 56 - 24)[0]
+            # SizeOfImage is at offset 56 of the optional header (which starts at PE + 24).
+            # The old code read offset 32 (SectionAlignment = 0x1000), giving a 4 KB "module".
+            size_of_image = struct.unpack_from("<I", ctypes.string_at(base + pe + 24 + 56, 4))[0]
             return base, base + size_of_image
         except Exception:
             return 0, 0
@@ -1004,6 +1041,8 @@ class _RttiResolver:
         self._end = 0
         self._img = None
         self._vtables = {}
+        self._rtti_missing_logged = set()
+        self.deep_scan = False
 
     def _ensure_image(self) -> bool:
         if self._img is not None:
@@ -1020,6 +1059,12 @@ class _RttiResolver:
     def vtables_for(self, class_name: str) -> list:
         if class_name in self._vtables:
             return self._vtables[class_name]
+        # The full-image RTTI search (and the heap / camera scans that depend on its result)
+        # runs on the game's main thread and froze NMS long enough to be killed as a HANG
+        # once module bounds were correct. Disabled unless explicitly enabled.
+        if not self.deep_scan:
+            self._vtables[class_name] = []
+            return []
         out = []
         if not self._ensure_image():
             return out
@@ -1043,7 +1088,21 @@ class _RttiResolver:
         if not obj_ptr:
             return False
         vt = self._mem.u64(obj_ptr)
-        return bool(vt and vt in self.vtables_for(class_name))
+        if not vt:
+            return False
+        vts = self.vtables_for(class_name)
+        if vts:
+            return vt in vts
+        # Shipping builds can strip RTTI type names, which made every check fail and the
+        # player was never found. Fall back to "vtable points into NMS.exe".
+        if class_name not in self._rtti_missing_logged:
+            self._rtti_missing_logged.add(class_name)
+            print(f"[AeroSkim] {class_name}: using module-bounds vtable check (deep RTTI scan off)")
+        if not self._base:
+            base, end = self._mem.module_bounds()  # cheap: no image read
+            if base and end > base:
+                self._base, self._end = base, end
+        return bool(self._base and self._base <= vt < self._end)
 
     def find_instances(self, class_name: str, max_hits: int = 128) -> list:
         vts = self.vtables_for(class_name)
@@ -1309,6 +1368,269 @@ class _XInputState(ctypes.Structure):
     ]
 
 
+class _Bridge:
+    """Shared memory with the external AeroSkim flight process (Suit). The in-game side finds the
+    pointers (survives game updates without hard-coded addresses) and publishes them each frame;
+    the external process does the flying. Layout must match aeroskim_flight.py."""
+    TAG = "AeroSkimBridge_v1"
+    SIZE = 256
+    HEAD = struct.Struct("<4sIQdQQQii3f3f3f3f3f")
+    EXT = struct.Struct("<dii")
+    EXT_OFF = 192
+
+    def __init__(self):
+        self.mm = None
+        self.seq = 0
+        try:
+            import mmap
+            self.mm = mmap.mmap(-1, self.SIZE, tagname=self.TAG)
+        except Exception as exc:
+            print(f"[AeroSkim] Bridge unavailable ({exc}); external Suit disabled")
+
+    def publish(self, player, vel, comp, char_state, flags, up, fwd, right, cam_up, pos):
+        if self.mm is None:
+            return
+        self.seq += 1
+        try:
+            self.HEAD.pack_into(self.mm, 0, b"AERO", 1, self.seq, time.time(), player or 0, vel or 0,
+                                comp or 0, int(char_state), int(flags), *up, *fwd, *right, *cam_up, *pos)
+        except Exception:
+            pass
+
+    def external(self):
+        """Returns (alive, flying) from the external process' heartbeat block."""
+        if self.mm is None:
+            return False, False
+        try:
+            t, flying, _ = self.EXT.unpack_from(self.mm, self.EXT_OFF)
+        except Exception:
+            return False, False
+        return t > 0.0 and abs(time.time() - t) < 1.5, bool(flying)
+
+    def pad_mask(self):
+        """Pad buttons the external flight uses (XInput bits, LT=0x10000, RT=0x20000)."""
+        if self.mm is None:
+            return 0
+        try:
+            return struct.unpack_from("<I", self.mm, 216)[0]
+        except Exception:
+            return 0
+
+
+class _SteamInputBlock:
+    """Fly Like Iron Man's Steam Input hook: NMS reads the controller through Steam Input, so while
+    the Suit flies we swallow the game actions on the buttons it uses (RT would fire, A would jump,
+    B would swap...). Patches one slot of ISteamInput's vtable (GetDigitalActionData) - Steam's API,
+    not a game address, so game updates don't break it. Only acts in the on-foot action set."""
+    DIGITAL_DATA = 17
+    FN = dict(get_ctrls=6, set_handle=9, cur_set=11, layers=15, digital=16)
+    NATIVE = {
+        0x1000: ("jump", "interactsecondary"),
+        0x2000: ("swap_secondary", "back"),
+        0x4000: ("interact", "placemarker", "tagmarker", "reload"),
+        0x8000: ("swap_weapon",),
+        0x0100: ("alt_fire", "alt_down"),
+        0x0200: ("melee", "alt_up"),
+        0x0040: ("scan",),
+        0x0080: ("zoom", "deconstruct", "Run"),
+        0x10000: ("analysis",),
+        0x20000: ("fire", "terrain_edit", "binoc_scan"),
+    }
+
+    def __init__(self):
+        self.d = None
+        self.gave_up = os.name != "nt"
+        self.want = False
+        self.blocked = frozenset()
+        self.held = set()
+        self.used = None
+        self.n_block = 0
+        self.next_t = 0.0
+        self.ctx = (0.0, None, False)
+        self.err = False
+
+    @staticmethod
+    def _fn(vt, i, restype, *args):
+        return ctypes.CFUNCTYPE(restype, ctypes.c_void_p, *args)(ctypes.c_uint64.from_address(vt + 8 * i).value)
+
+    def _protect_write(self, slot, value):
+        k32 = ctypes.windll.kernel32
+        k32.VirtualProtect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
+        k32.VirtualProtect.restype = ctypes.c_bool
+        old = ctypes.c_uint32()
+        if not k32.VirtualProtect(ctypes.c_void_p(slot), 8, 0x04, ctypes.byref(old)):
+            return False
+        ctypes.c_uint64.from_address(slot).value = value
+        k32.VirtualProtect(ctypes.c_void_p(slot), 8, old.value, ctypes.byref(ctypes.c_uint32()))
+        return True
+
+    def _install(self):
+        k32 = ctypes.windll.kernel32
+        sa = ctypes.WinDLL("steam_api64.dll")
+        sa.SteamAPI_GetHSteamUser.restype = ctypes.c_int32
+        sa.SteamInternal_FindOrCreateUserInterface.restype = ctypes.c_void_p
+        sa.SteamInternal_FindOrCreateUserInterface.argtypes = [ctypes.c_int32, ctypes.c_char_p]
+        it = sa.SteamInternal_FindOrCreateUserInterface(sa.SteamAPI_GetHSteamUser(), b"SteamInput006")
+        if not it:
+            print("[AeroSkim] controller: Steam Input not available - pad game actions are not hidden while flying")
+            return None
+        vt = ctypes.c_uint64.from_address(it).value
+        slot = vt + 8 * self.DIGITAL_DATA
+        orig = ctypes.c_uint64.from_address(slot).value
+        k32.GetModuleHandleW.restype = ctypes.c_void_p
+        k32.GetModuleHandleExW.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        k32.GetModuleHandleExW.restype = ctypes.c_bool
+        sc = k32.GetModuleHandleW("steamclient64.dll")
+        hmod = ctypes.c_void_p()
+        if not sc or not k32.GetModuleHandleExW(6, ctypes.c_void_p(orig), ctypes.byref(hmod)) or hmod.value != sc:
+            print("[AeroSkim] controller: Steam Input table not as expected - pad game actions are not hidden")
+            return None
+        d = dict(it=it, slot=slot, orig=orig, laybuf=(ctypes.c_uint64 * 16)())
+        d["get_ctrls"] = self._fn(vt, self.FN["get_ctrls"], ctypes.c_int, ctypes.c_void_p)
+        d["set_handle"] = self._fn(vt, self.FN["set_handle"], ctypes.c_uint64, ctypes.c_char_p)
+        d["cur_set"] = self._fn(vt, self.FN["cur_set"], ctypes.c_uint64, ctypes.c_uint64)
+        d["layers"] = self._fn(vt, self.FN["layers"], ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p)
+        d["digital"] = self._fn(vt, self.FN["digital"], ctypes.c_uint64, ctypes.c_char_p)
+        proto = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64)
+        d["orig_fn"] = proto(orig)
+        d["onfoot"] = d["set_handle"](it, b"OnFootControls")
+        if not d["onfoot"] or not d["digital"](it, b"melee"):
+            print("[AeroSkim] controller: Steam Input doesn't know the on-foot actions - pad game actions are not hidden")
+            return None
+        ctrls = (ctypes.c_uint64 * 16)()
+        if d["get_ctrls"](it, ctypes.addressof(ctrls)) <= 0:
+            return False  # no controller yet: try again later
+        buf = (ctypes.c_ubyte * 8)(0xAA, 0xAA, 0xAA, 0xAA)
+        r = d["orig_fn"](it, ctypes.addressof(buf), ctrls[0], d["digital"](it, b"melee"))
+        if r != ctypes.addressof(buf) or buf[0] > 1 or buf[1] > 1:
+            print(f"[AeroSkim] controller: GetDigitalActionData not as expected ({buf[0]}, {buf[1]}) - not hooking")
+            return None
+
+        def thunk(this, ret, ctrl, act, _self=self, _d=d):
+            r_ = _d["orig_fn"](this, ret, ctrl, act)
+            if ret:
+                try:
+                    _self._logic(_d, ctrl, act, ret)
+                except Exception:
+                    pass
+            return r_
+
+        d["cb"] = proto(thunk)
+        d["cb_addr"] = ctypes.cast(d["cb"], ctypes.c_void_p).value
+        if not self._protect_write(slot, d["cb_addr"]):
+            return None
+        import atexit
+        atexit.register(lambda: self._protect_write(slot, orig))
+        print("[AeroSkim] controller: pad game actions will be hidden while the Suit flies (Steam Input)")
+        return d
+
+    def _on_foot(self, d, ctrl):
+        t_, c_, ok_ = self.ctx
+        now = time.perf_counter()
+        if c_ == ctrl and now - t_ < 0.05:
+            return ok_
+        try:
+            ok_ = (d["cur_set"](d["it"], ctrl) == d["onfoot"]
+                   and d["layers"](d["it"], ctrl, ctypes.addressof(d["laybuf"])) == 0)
+        except Exception:
+            ok_ = False
+        self.ctx = (now, ctrl, ok_)
+        return ok_
+
+    def _logic(self, d, ctrl, act, ret):
+        if act not in self.blocked and act not in self.held:
+            return
+        st = ctypes.c_ubyte.from_address(ret)
+        if act in self.blocked and self.want and self._on_foot(d, ctrl):
+            if st.value:
+                if act not in self.held:
+                    self.n_block += 1
+                self.held.add(act)
+                st.value = 0
+        elif act in self.held:
+            # Keep a press that started while flying swallowed until the button is let go.
+            if st.value:
+                st.value = 0
+            else:
+                self.held.discard(act)
+
+    def update(self, now, want, used):
+        self.want = bool(want and used)
+        if now < self.next_t or self.gave_up:
+            return
+        self.next_t = now + 0.25
+        try:
+            if self.d is None:
+                if not self.want:
+                    return
+                d = self._install()
+                if d is None:
+                    self.gave_up = True
+                if not d:
+                    return
+                self.d = d
+            d = self.d
+            if ctypes.c_uint64.from_address(d["slot"]).value != d["cb_addr"]:
+                self._protect_write(d["slot"], d["cb_addr"])
+            if used != self.used:
+                names = [nm for bit, acts in self.NATIVE.items() if used & bit for nm in acts]
+                hs = set()
+                for nm in names:
+                    hnd = d["digital"](d["it"], nm.encode())
+                    if hnd:
+                        hs.add(hnd)
+                self.blocked, self.used = frozenset(hs), used
+                if used:
+                    print(f"[AeroSkim] controller: while flying the game ignores: {', '.join(names)}")
+        except Exception as exc:
+            if not self.err:
+                self.err = True
+                print(f"[AeroSkim] controller: hiding pad game actions failed ({exc})")
+
+
+class _SpaceHold:
+    """Holds Space with a synthetic scancode key-down while flying (as Fly Like Iron Man does) so
+    the game stays in its jetpack state and stops applying walk/gravity physics over our velocity."""
+    SCAN_SPACE = 0x39
+
+    def __init__(self):
+        self.held = False
+        self.pressed_at = 0.0
+        self._user32 = None
+        if os.name == "nt":
+            try:
+                self._user32 = ctypes.windll.user32
+            except Exception:
+                self._user32 = None
+
+    def _send(self, up: bool) -> None:
+        if not self._user32:
+            return
+        class _KI(ctypes.Structure):
+            _fields_ = [("wVk", ctypes.c_ushort), ("wScan", ctypes.c_ushort), ("dwFlags", ctypes.c_ulong),
+                        ("time", ctypes.c_ulong), ("dwExtraInfo", ctypes.c_size_t)]
+        class _U(ctypes.Union):
+            _fields_ = [("ki", _KI), ("pad", ctypes.c_byte * 32)]
+        class _IN(ctypes.Structure):
+            _fields_ = [("type", ctypes.c_ulong), ("u", _U)]
+        flags = 0x0008 | (0x0002 if up else 0)  # KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP
+        inp = _IN(type=1)
+        inp.u.ki = _KI(0, self.SCAN_SPACE, flags, 0, 0)
+        try:
+            self._user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_IN))
+        except Exception:
+            pass
+
+    def press(self, now: float) -> None:
+        self._send(False)
+        self.held, self.pressed_at = True, now
+
+    def release(self) -> None:
+        if self.held:
+            self._send(True)
+        self.held = False
+
+
 class _InputPoller:
     XINPUT_GAMEPAD_A = 0x1000
     XINPUT_GAMEPAD_B = 0x2000
@@ -1329,6 +1651,7 @@ class _InputPoller:
     VK_F = 0x46
     VK_F5 = 0x74
     VK_F6 = 0x75
+    VK_HOME = 0x24
     VK_F8 = 0x77
 
     def __init__(self):
@@ -1365,6 +1688,7 @@ class _InputPoller:
         out = {
             "jump": self.key_down(self.VK_SPACE),
             "toggle_key": self.key_down(self.VK_F8),
+            "diag_key": self.key_down(self.VK_HOME),
             "preset_cycle": self.key_down(self.VK_F5),
             "pose_cycle": self.key_down(self.VK_F6),
             "boost": self.key_down(self.VK_SHIFT) or self.key_down(self.VK_B),
@@ -1418,6 +1742,7 @@ class AeroSkimRuntimeState:
     pre_drift_speed: float = 0.0
     ground_pitch_deg: float = ${fmt(config.activeFlightGroundPitchDeg, 1)}
     double_tap_window: float = ${fmt(config.doubleTapWindow)}
+    hold_space_in_flight: bool = True
     invert_y: bool = ${config.mirrorShipInvertY ? 'True' : 'False'}
     normal_jetpack_until_toggle: bool = ${config.normalJetpackUntilToggle ? 'True' : 'False'}
     auto_entry_brake: bool = ${config.autoEntryBrakeEnabled ? 'True' : 'False'}
@@ -1430,7 +1755,7 @@ class AeroSkimRuntimeState:
     native_audio_cues: bool = ${config.nativeAudioCues ? 'True' : 'False'}
     hover_charge_enabled: bool = ${config.hoverChargeEnabled ? 'True' : 'False'}
     fuel_mode: str = "${config.fuelMode}"
-    allow_experimental_facing_write: bool = False
+    allow_experimental_facing_write: bool = True  # 0x3480 == NMS.py cGcPlayer.mFacingDir
     in_hangar_corridor: bool = False
     sonic_override_active: bool = False
     vel_x: float = 0.0
@@ -1454,7 +1779,13 @@ class AeroSkimFlightMod(Mod):
         self._last_frame_time = time.perf_counter()
         self._flight_on_since = 0.0
         self._prev_jump = False
+        self._space_hold = _SpaceHold()
+        self._hold_tap_t = 0.0
+        self._bridge = _Bridge()
+        self._si_block = _SteamInputBlock()
+        self._ext_alive = False
         self._prev_f8 = False
+        self._prev_f7 = False
         self._prev_f5 = False
         self._prev_f6 = False
         self._last_jump_down = 0.0
@@ -1469,6 +1800,10 @@ class AeroSkimFlightMod(Mod):
         self._refind_samples = []
         self._cam_mat_ptr = 0
         self._cam_scan_next = 0.0
+        self._cam_check_next = 0.0
+        self._cam_misses = 0
+        self._cam_best_miss = 1e30
+        self._cam_miss_log_next = 0.0
         self._tank_full = 6.0
         self._in_cockpit = False
         self._base_fov = None
@@ -1484,7 +1819,14 @@ class AeroSkimFlightMod(Mod):
         self._hard_brake_until = 0.0
         self._prev_caps = False
         self._sonic_pulse_until = 0.0
+        self._logged_first_frame = False
+        self._comp_rejected = set()
+        self._hb_frames = 0
+        self._hb_space = 0
+        self._hb_prev_space = False
+        self._hb_last = 0.0
         self._load_external_settings()
+        print(f"[AeroSkim] Mod loaded (facing write={'ON' if self.state.allow_experimental_facing_write else 'OFF'})")
 
     @staticmethod
     def _find_settings_path() -> str:
@@ -1578,13 +1920,19 @@ class AeroSkimFlightMod(Mod):
         @nms.cGcPlayerCharacterComponent.Update.after
         def _on_char_comp_update(self, this, lfTimeStep):
             ptr = _ptr_addr(this)
-            if not ptr or ptr == self._comp_ptr:
+            if not ptr or ptr == self._comp_ptr or ptr in self._comp_rejected:
                 return
             try:
                 root_h = self._mem.i32(ptr + 0x50C, 0)
                 if root_h and self._is_local_player_node(root_h):
                     self._comp_ptr = ptr
                     self._comp_verified = True
+                else:
+                    # Remember non-player components (NPCs etc.) so the scene-graph walk isn't
+                    # repeated for every character every frame (that flooded the log).
+                    if len(self._comp_rejected) > 4096:
+                        self._comp_rejected.clear()
+                    self._comp_rejected.add(ptr)
             except Exception:
                 pass
 
@@ -1659,9 +2007,17 @@ class AeroSkimFlightMod(Mod):
         self._comp_verified = False
         if player_ptr:
             # FLIM lookup.PLAYER_COMP = 0x5610 (plus nearby fallback band)
+            # Without RTTI names is_a() only proves "vtable inside NMS.exe", so a band scan
+            # happily returned a back-pointer to the player itself. Reject self/same-class hits
+            # and require a plausible character state at +0x214.
+            player_vt = self._mem.u64(player_ptr)
             for off in [0x5610] + [o for o in range(0x5400, 0x5900, 8) if o != 0x5610]:
                 cand = self._mem.u64(player_ptr + off)
-                if cand and self._rtti.is_a(cand, "cGcPlayerCharacterComponent"):
+                if not cand or cand == player_ptr or self._mem.u64(cand) == player_vt:
+                    continue
+                if not (0 <= self._mem.i32(cand + 0x214, -1) <= 32):
+                    continue
+                if self._rtti.is_a(cand, "cGcPlayerCharacterComponent"):
                     self._comp_ptr = cand
                     return cand
         return 0
@@ -1801,43 +2157,100 @@ class AeroSkimFlightMod(Mod):
             return None
         return r, u, (-b[0], -b[1], -b[2]), p
 
+    def _cam_dist(self, parsed) -> float:
+        pp = self._player_ptr
+        if not pp:
+            return -1.0
+        pos = self._mem.vec3(pp + 0x360)
+        if pos is None or not any(pos):
+            return -1.0
+        cp = parsed[3]
+        return _vlen((cp[0] - pos[0], cp[1] - pos[1], cp[2] - pos[2]))
+
+    def _cam_near_player(self, parsed) -> bool:
+        # No player yet (menus / loading) means we cannot tell a real camera from any static
+        # orthonormal matrix (identity is the usual culprit), so never accept one then.
+        if parsed[0] == (1.0, 0.0, 0.0) and parsed[1] == (0.0, 1.0, 0.0):
+            return False
+        d = self._cam_dist(parsed)
+        if 0.0 <= d < self._cam_best_miss:
+            self._cam_best_miss = d
+        return 0.0 <= d < 60.0
+
     def _try_cam_mgr(self, mgr: int):
         for mat_off in (0x130, 0x120, 0x140, 0x110, 0x150, 0x100, 0x160):
-            if self._mem.is_readable(mgr + mat_off, 64):
-                parsed = self._parse_cam_mat(ctypes.string_at(mgr + mat_off, 64))
-                if parsed is not None:
-                    self._cam_mat_ptr = mgr + mat_off
-                    return parsed
+            raw = self._mem.read_bytes_safe(mgr + mat_off, 64)
+            if not raw or len(raw) != 64:
+                continue
+            parsed = self._parse_cam_mat(raw)
+            if parsed is not None and self._cam_near_player(parsed):
+                self._cam_mat_ptr = mgr + mat_off
+                print(f"[AeroSkim] Camera matrix found at mgr+{hex(mat_off)} ({hex(mgr)})")
+                return parsed
         return None
 
     def _resolve_cam_axes(self, now: float):
-        if self._cam_mat_ptr and self._mem.is_readable(self._cam_mat_ptr, 64):
-            parsed = self._parse_cam_mat(ctypes.string_at(self._cam_mat_ptr, 64))
+        if self._cam_mat_ptr:
+            raw = self._mem.read_bytes_safe(self._cam_mat_ptr, 64)
+            parsed = self._parse_cam_mat(raw) if raw and len(raw) == 64 else None
+            if parsed is not None and now >= self._cam_check_next:
+                # Keep re-checking: a save load or a stale match must not pin us to a dead matrix.
+                self._cam_check_next = now + 1.0
+                d = self._cam_dist(parsed)
+                self._cam_misses = self._cam_misses + 1 if (d < 0.0 or d > 200.0) else 0
+                if self._cam_misses >= 3:
+                    print(f"[AeroSkim] Camera matrix lost (dist={d:.0f}); rescanning")
+                    parsed = None
             if parsed is not None:
                 return parsed
             self._cam_mat_ptr = 0
+            self._cam_misses = 0
 
         if now < self._cam_scan_next or not HAS_PYMHF or gameData is None:
             return None
-        self._cam_scan_next = now + 2.0
+        self._cam_scan_next = now + 5.0
+        if not self._player_ptr:
+            return None
+        self._cam_best_miss = 1e30
         try:
             data_base = self._app_data_addr()
             if not data_base:
                 return None
-            cam_vts = set(self._rtti.vtables_for("cGcCameraManager"))
-            if not cam_vts:
-                return None
-            # Check FLIM known cGcCameraManager offset first (0x92CD50)
-            if self._mem.u64(data_base + 0x92CD50) in cam_vts:
-                res = self._try_cam_mgr(data_base + 0x92CD50)
-                if res is not None:
-                    return res
-            # Broad scan across cGcApplication::Data (0x500000..0xF00000)
-            for off in range(0x500000, 0xF00000, 8):
-                if self._mem.u64(data_base + off) in cam_vts:
-                    res = self._try_cam_mgr(data_base + off)
-                    if res is not None:
-                        return res
+            # FLIM (build 185034): player at Data+0x72CDE0, cGcCameraManager at Data+0x92CD50.
+            # Shift the camera offset by however far the player moved in this build, then try a
+            # small band around both guesses. No RTTI needed: the matrix must be orthonormal and
+            # sit near the player.
+            guesses = [0x92CD50]
+            if self._player_ptr and data_base < self._player_ptr < data_base + 0x2000000:
+                shift = (self._player_ptr - data_base) - 0x72CDE0
+                if shift:
+                    guesses.insert(0, 0x92CD50 + shift)
+            base_lo, base_hi = self._mem.module_bounds()
+            band = 0x4000
+            for g in guesses:
+                lo = data_base + g - band
+                blob = self._mem.read_bytes_safe(lo, 2 * band + 0x200)
+                if not blob or len(blob) != 2 * band + 0x200:
+                    continue
+                qs = struct.unpack_from("<%dQ" % (2 * band // 8), blob)
+                centre = band // 8
+                order = [centre] + [i for k in range(1, centre) for i in (centre + k, centre - k)]
+                for i in order:
+                    vt = qs[i]
+                    if not vt or not (base_lo and base_lo <= vt < base_hi):
+                        continue
+                    for mat_off in (0x130, 0x120, 0x140, 0x110, 0x150, 0x100, 0x160):
+                        o = i * 8 + mat_off
+                        parsed = self._parse_cam_mat(blob[o:o + 64])
+                        if parsed is not None and self._cam_near_player(parsed):
+                            self._cam_mat_ptr = lo + o
+                            print(f"[AeroSkim] Camera matrix found at Data+{hex(lo + i * 8 - data_base)}+{hex(mat_off)}")
+                            return parsed
+            if now >= self._cam_miss_log_next:
+                self._cam_miss_log_next = now + 30.0
+                best = self._cam_best_miss
+                print(f"[AeroSkim] Camera not found yet (closest orthonormal candidate {best:.0f} units from player)"
+                      if best < 1e29 else "[AeroSkim] Camera not found yet (no candidate matrices)")
         except Exception:
             pass
         return None
@@ -1912,11 +2325,15 @@ class AeroSkimFlightMod(Mod):
             if hasattr(cam_rb, "CenterStartTime"):
                 cam_rb.CenterStartTime = 30.0
         self._sustain_jetpack_fuel(player_globals, player_ptr)
-        print("[AeroSkim] Flight ENGAGED")
+        if self.state.hold_space_in_flight:
+            self._space_hold.press(now)
+        self._hold_tap_t = 0.0
+        print(f"[AeroSkim] Flight ENGAGED (holding Space={self._space_hold.held})")
 
     def _disengage_flight(self, reset_vel: bool = False):
         was_on = self.state.ship_flight_mode
         self.state.ship_flight_mode = False
+        self._space_hold.release()
         self.state.hover_charge = 0.0
         self.state.was_charging = False
         self.state.is_drifting = False
@@ -2095,25 +2512,53 @@ class AeroSkimFlightMod(Mod):
                 pg, cg = self._resolve_globals()
                 self._engage_flight(time.perf_counter(), cg, pg, self._resolve_player_ptr())
 
-        @gui_button("Toggle Experimental Facing Write (Safe OFF by default)")
+        @gui_button("Toggle Ship-Style Facing Write")
         def gui_toggle_experimental_facing(self):
             self.state.allow_experimental_facing_write = not self.state.allow_experimental_facing_write
             print(f"[AeroSkim] Experimental facing write -> {self.state.allow_experimental_facing_write}")
 
-        @gui_button("Print Runtime Diagnostics")
+        @gui_button("Print Runtime Diagnostics (Home)")
         def gui_print_diagnostics(self):
-            now = time.perf_counter()
-            pg, cg = self._resolve_globals()
-            p = self._resolve_player_ptr()
-            v = self._resolve_body_vel_ptr(p, now) if p else 0
-            cam = self._resolve_cam_axes(now)
-            cs = self._read_char_state(p)
-            print(
-                f"[AeroSkim Diagnostics] player={hex(p)} body={hex(self._body_ptr)} vel_ptr={hex(v)} "
-                f"comp={hex(self._comp_ptr)} (verified={self._comp_verified}) "
-                f"cam={'OK' if cam else 'NONE'} pg={'OK' if pg else 'NONE'} cg={'OK' if cg else 'NONE'} "
-                f"water_speed={'OK' if self._water_speed.addr else 'NONE'} char_state={cs}"
-            )
+            self.print_diagnostics()
+
+    def _log_player_lookup(self):
+        """Why the player pointer is (not) resolved: hook value, NMS.py value, RTTI state."""
+        gd_addr = 0
+        try:
+            gd_addr = _ptr_addr(getattr(gameData, "player", None)) if gameData is not None else 0
+        except Exception as exc:
+            gd_addr = f"error: {exc}"
+        try:
+            n_vt = len(self._rtti.vtables_for("cGcPlayer"))
+        except Exception as exc:
+            n_vt = f"error: {exc}"
+        hook_vt = self._mem.u64(self._player_ptr) if self._player_ptr else 0
+        gd_vt = self._mem.u64(gd_addr) if isinstance(gd_addr, int) and gd_addr else 0
+        print(
+            f"[AeroSkim] Player lookup: hook_ptr={hex(self._player_ptr)} (vt={hex(hook_vt)}) "
+            f"gameData.player={hex(gd_addr) if isinstance(gd_addr, int) else gd_addr} (vt={hex(gd_vt)}) "
+            f"rtti_cGcPlayer_vtables={n_vt} module={hex(self._rtti._base)}-{hex(self._rtti._end)} "
+            f"app={'OK' if gameData is not None and getattr(gameData, 'GcApplication', None) is not None else 'NONE'}"
+        )
+
+    def print_diagnostics(self):
+        now = time.perf_counter()
+        pg, cg = self._resolve_globals()
+        p = self._resolve_player_ptr()
+        v = self._resolve_body_vel_ptr(p, now) if p else 0
+        cam = self._resolve_cam_axes(now)
+        cs = self._read_char_state(p)
+        vel = self._mem.vec3(v) if v else None
+        print(
+            f"[AeroSkim Diagnostics] flight={'ON' if self.state.ship_flight_mode else 'OFF'} "
+            f"char_state={cs} player={hex(p)} body={hex(self._body_ptr)} vel_ptr={hex(v)} "
+            f"vel={tuple(round(x, 2) for x in vel) if vel else None} "
+            f"comp={hex(self._comp_ptr)} (verified={self._comp_verified}) "
+            f"cam={'OK' if cam else 'NONE'} pg={'OK' if pg else 'NONE'} cg={'OK' if cg else 'NONE'} "
+            f"water_speed={'OK' if self._water_speed.addr else 'NONE'} in_cockpit={self._in_cockpit}"
+        )
+        if not p:
+            self._log_player_lookup()
 
     @staticmethod
     def _vec_len(vx: float, vy: float, vz: float) -> float:
@@ -2125,23 +2570,72 @@ class AeroSkimFlightMod(Mod):
 
     @main_loop.before
     def on_frame(self):
+        try:
+            self._on_frame_impl()
+        except Exception:
+            import traceback
+            now = time.perf_counter()
+            if now - getattr(self, "_last_frame_error", 0.0) > 5.0:
+                self._last_frame_error = now
+                print("[AeroSkim] ERROR in main loop:\\n" + traceback.format_exc())
+
+    def _on_frame_impl(self):
         now = time.perf_counter()
         dt = min(0.05, max(0.001, now - self._last_frame_time))
         self._last_frame_time = now
+        if not self._logged_first_frame:
+            self._logged_first_frame = True
+            print("[AeroSkim] Main loop running")
+
+        # While the player component is unverified, retry components rejected earlier (they may
+        # have been checked during loading, before being attached to the scene graph).
+        if not self._comp_verified and now - getattr(self, "_comp_reject_clear", 0.0) > 5.0:
+            self._comp_reject_clear = now
+            self._comp_rejected.clear()
 
         self._load_external_settings()
         player_globals, camera_globals = self._resolve_globals()
         player_ptr = self._resolve_player_ptr()
+
+        # Home-key diagnostics must work even while the player has not been found yet.
+        diag_now = self._input.key_down(self._input.VK_HOME)
+        if diag_now and not self._prev_f7:
+            self.print_diagnostics()
+        self._prev_f7 = diag_now
+
         if not player_ptr:
             if not self._warned_missing_ptrs and HAS_PYMHF:
                 self._warned_missing_ptrs = True
                 print("[AeroSkim] Waiting for NMS.py player/globals singletons...")
+            if HAS_PYMHF and now - getattr(self, "_last_wait_log", 0.0) > 10.0:
+                self._last_wait_log = now
+                self._log_player_lookup()
             return
 
         # 1) Pause / Cockpit / Focus safety check
         app = getattr(gameData, "GcApplication", None) if gameData is not None else None
         is_paused = bool(getattr(app, "mbPaused", False)) if app is not None else False
         has_focus = bool(getattr(app, "mbHasFocus", True)) if app is not None else True
+
+        # Heartbeat: shows whether the loop runs in-world and which gate (if any) stops each frame.
+        self._hb_frames += 1
+        space_now = self._input.key_down(self._input.VK_SPACE)
+        if space_now and not self._hb_prev_space:
+            self._hb_space += 1
+        self._hb_prev_space = space_now
+        if now - self._hb_last >= 5.0:
+            print(
+                f"[AeroSkim] heartbeat frames={self._hb_frames} paused={is_paused} focus={has_focus} "
+                f"cockpit={self._in_cockpit} flight={'ON' if self.state.ship_flight_mode else 'OFF'} "
+                f"char_state={self._read_char_state(player_ptr)} space_presses={self._hb_space} "
+                f"vel_ptr={hex(self._vel_ptr)} comp={hex(self._comp_ptr)} verified={self._comp_verified} "
+                f"cam={'OK' if self._cam_mat_ptr else 'NONE'} suit={'ON' if self._ext_alive else 'OFF'} "
+                f"vel={self._mem.vec3(self._vel_ptr) if self._vel_ptr else None}"
+            )
+            self._hb_last = now
+            self._hb_frames = 0
+            self._hb_space = 0
+
         if is_paused or not has_focus or self._in_cockpit:
             if self.state.ship_flight_mode:
                 self._disengage_flight(reset_vel=False)
@@ -2149,8 +2643,50 @@ class AeroSkimFlightMod(Mod):
 
         vel_ptr = self._resolve_body_vel_ptr(player_ptr, now)
         char_state = self._read_char_state(player_ptr)
-        is_grounded = char_state in GROUND_STATES
-        in_space = char_state == SPACE_STATE
+        state_trusted = self._comp_verified and char_state >= 0
+        if state_trusted:
+            is_grounded = char_state in GROUND_STATES
+        else:
+            # Fallback until the character component is verified: airborne while the body has
+            # vertical motion along planet up (jumping/jetpacking), grounded after 0.3s without.
+            is_grounded = True
+            if vel_ptr:
+                vv = self._mem.vec3(vel_ptr)
+                pu = self._read_planet_up(player_ptr)
+                if vv is not None and abs(vv[0] * pu[0] + vv[1] * pu[1] + vv[2] * pu[2]) > 0.35:
+                    self._vert_motion_t = now
+                is_grounded = (now - getattr(self, "_vert_motion_t", 0.0)) > 0.3
+        if char_state != getattr(self, "_last_cs_logged", None):
+            self._last_cs_logged = char_state
+            print(f"[AeroSkim] char_state -> {char_state} (comp={hex(self._comp_ptr)} verified={self._comp_verified})")
+        in_space = state_trusted and char_state == SPACE_STATE
+
+        # Publish pointers + camera for the external Suit flight process; stand down if it runs.
+        cam_now = self._resolve_cam_axes(now)
+        planet_up_now = self._read_planet_up(player_ptr)
+        if cam_now is not None:
+            c_right, c_up, c_fwd, _ = cam_now
+        else:
+            c_right, c_up, c_fwd = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+        flags = (
+            (1 if state_trusted else 0)
+            | (2 if is_paused else 0)
+            | (4 if has_focus else 0)
+            | (8 if self._in_cockpit else 0)
+            | (16 if cam_now is not None else 0)
+        )
+        pos_now = self._mem.vec3(player_ptr + 0x360) or (0.0, 0.0, 0.0)
+        self._bridge.publish(player_ptr, vel_ptr, self._comp_ptr, char_state, flags,
+                             planet_up_now, c_fwd, c_right, c_up, pos_now)
+        ext_alive, _ext_flying = self._bridge.external()
+        self._si_block.update(now, ext_alive and _ext_flying, self._bridge.pad_mask() if ext_alive else 0)
+        if ext_alive != self._ext_alive:
+            self._ext_alive = ext_alive
+            print(f"[AeroSkim] External Suit flight {'connected: in-game flight stands down' if ext_alive else 'disconnected'}")
+        if ext_alive:
+            if self.state.ship_flight_mode:
+                self._disengage_flight(reset_vel=False)
+            return
 
         if not self._logged_ready and player_ptr and (vel_ptr or player_globals is not None):
             self._logged_ready = True
@@ -2173,15 +2709,33 @@ class AeroSkimFlightMod(Mod):
         self._prev_f6 = inp["pose_cycle"]
 
         if inp["toggle_key"] and not self._prev_f8:
+            print("[AeroSkim] F8 pressed")
             if self.state.ship_flight_mode:
                 self._disengage_flight(reset_vel=False)
             else:
                 self._engage_flight(now, camera_globals, player_globals, player_ptr)
         self._prev_f8 = inp["toggle_key"]
 
+
         jump_now = inp["jump"]
-        if jump_now and not self._prev_jump:
-            if not is_grounded and (now - self._last_jump_down) <= self.state.double_tap_window:
+        if self.state.ship_flight_mode and self._space_hold.held:
+            # We hold Space ourselves, so a player tap shows up as the key going UP on release.
+            if not jump_now and now - self._space_hold.pressed_at > 0.12:
+                if self._hold_tap_t and now - self._hold_tap_t <= self.state.double_tap_window:
+                    self._hold_tap_t = 0.0
+                    self._disengage_flight(reset_vel=False)
+                else:
+                    self._hold_tap_t = now
+                    self._space_hold.press(now)
+            self._prev_jump = True
+            jump_now = True
+        elif jump_now and not self._prev_jump:
+            src = "key" if self._input.key_down(self._input.VK_SPACE) else "pad"
+            gap = now - self._last_jump_down
+            print(f"[AeroSkim] jump press ({src}) grounded={is_grounded} gap={gap:.2f}s")
+            if is_grounded and gap <= self.state.double_tap_window:
+                print("[AeroSkim] double-tap ignored: on the ground (jump first, then double-tap in the air, or press F8)")
+            if not is_grounded and gap <= self.state.double_tap_window:
                 if self.state.ship_flight_mode:
                     self._disengage_flight(reset_vel=False)
                 else:
@@ -2205,7 +2759,7 @@ class AeroSkimFlightMod(Mod):
             + self.state.vel_y * planet_up[1]
             + self.state.vel_z * planet_up[2]
         )
-        if is_grounded and (now - self._flight_on_since) > 1.8 and up_vel <= 1.2 and inp["strafe_y"] <= 0.0:
+        if state_trusted and is_grounded and (now - self._flight_on_since) > 1.8 and up_vel <= 1.2 and inp["strafe_y"] <= 0.0:
             if self._grounded_since == 0.0:
                 self._grounded_since = now
             elif (now - self._grounded_since) > 0.25:
@@ -2401,7 +2955,7 @@ class AeroSkimFlightMod(Mod):
         if vel_ptr:
             self._mem.write_vec3(vel_ptr, self.state.vel_x, self.state.vel_y, self.state.vel_z)
 
-        # Experimental facing write (disabled by default; verifies unit-vector invariant before writing)
+        # Ship-style facing write (on by default; verifies unit-vector invariant before writing)
         if self.state.allow_experimental_facing_write and speed > 3.0 and self._mem.is_writable(player_ptr + 0x3480, 12):
             if not self._facing_verified:
                 probe = self._mem.vec3(player_ptr + 0x3480)
@@ -2521,88 +3075,6 @@ export function generateAmumssLua(
     : config.rocketBootsImpulse * 0.65;
   const rocketBootsMinHeight = config.stationFreighterSafeEntry ? 1.2 : 2.0;
 
-  const luaEmoteBlocks: string[] = [];
-  if (config.enableQuickMenuPresetSwitch) {
-    presets.forEach((preset, idx) => {
-      luaEmoteBlocks.push(`                                <Property name="Emotes" value="GcPlayerEmote">
-                                  <Property name="Title" value="AeroSkim: ${escapeXml(preset.name.trim() || `Preset ${idx + 1}`)}" />
-                                  <Property name="ChatText" value="" />
-                                  <Property name="ChatUsesPrefix" value="false" />
-                                  <Property name="EmoteID" value="AEROSKIM_PRESET_${idx + 1}" />
-                                  <Property name="AnimationName" value="AEROSKIM_ANIM_P${idx + 1}" />
-                                  <Property name="Icon" value="TkTextureResource">
-                                    <Property name="Filename" value="TEXTURES/UI/FRONTEND/ICONS/QUICKMENU/JETPACK.DDS" />
-                                  </Property>
-                                  <Property name="LinkedSpecialID" value="" />
-                                  <Property name="AvailableUnderwater" value="true" />
-                                  <Property name="RidingAnimationName" value="" />
-                                  <Property name="IsPetCommand" value="false" />
-                                  <Property name="MoveToCancel" value="false" />
-                                </Property>`);
-    });
-  }
-  if (config.enableInGamePoseSwitch) {
-    luaEmoteBlocks.push(`                                <Property name="Emotes" value="GcPlayerEmote">
-                                  <Property name="Title" value="AeroSkim: Switch Flight Pose" />
-                                  <Property name="ChatText" value="" />
-                                  <Property name="ChatUsesPrefix" value="false" />
-                                  <Property name="EmoteID" value="AEROSKIM_POSE_SWITCH" />
-                                  <Property name="AnimationName" value="POSE_TOGGLE_EMOTE" />
-                                  <Property name="Icon" value="TkTextureResource">
-                                    <Property name="Filename" value="TEXTURES/UI/FRONTEND/ICONS/QUICKMENU/GESTURES.DDS" />
-                                  </Property>
-                                  <Property name="LinkedSpecialID" value="" />
-                                  <Property name="AvailableUnderwater" value="true" />
-                                  <Property name="RidingAnimationName" value="" />
-                                  <Property name="IsPetCommand" value="false" />
-                                  <Property name="MoveToCancel" value="false" />
-                                </Property>`);
-  }
-
-  const emoteTableSection =
-    luaEmoteBlocks.length > 0
-      ? `,
-                {
-                    ["MBIN_FILE_SOURCE"] = "METADATA/UI/EMOTEMENU.MBIN",
-                    ["MXML_CHANGE_TABLE"] =
-                    {
-                        {
-                            ["PRECEDING_KEY_WORDS"] = {"Emotes"},
-                            ["ADD"] = [[
-${luaEmoteBlocks.join('\n')}
-                            ]]
-                        }
-                    }
-                }`
-      : '';
-
-  const poseTriggerAdd = config.enableInGamePoseSwitch
-    ? `,
-                        {
-                            ["PRECEDING_KEY_WORDS"] = {"Components"},
-                            ["ADD"] = [[
-                                <Property name="Components" value="GcTriggerActionComponentData">
-                                  <Property name="States">
-                                    <Property name="States" value="GcActionTriggerState">
-                                      <Property name="StateID" value="AEROSKIM_POSE_TOGGLE" />
-                                      <Property name="Triggers">
-                                        <Property name="Triggers" value="GcActionTrigger">
-                                          <Property name="Event" value="GcAnimFrameEvent">
-                                            <Property name="Anim" value="POSE_TOGGLE_EMOTE" />
-                                          </Property>
-                                          <Property name="Action">
-                                            <Property name="Action" value="GcPlayAnimAction">
-                                              <Property name="Anim" value="AEROSKIM_CRUISE" />
-                                            </Property>
-                                          </Property>
-                                        </Property>
-                                      </Property>
-                                    </Property>
-                                  </Property>
-                                </Property>
-                            ]]
-                        }`
-    : '';
 
   const folderName = config.modName.replace(/[^a-zA-Z0-9_-]/g, '') || 'AeroSkimJetpack';
   const fovAdjustLua = Math.max(0, targetFov - 78);
@@ -2767,53 +3239,10 @@ NMS_MOD_DEFINITION_CONTAINER =
                             }
                         }
                     }
-                },
-                {
-                    ["MBIN_FILE_SOURCE"] = "MODELS/COMMON/PLAYER/PLAYERCHARACTER/PLAYERCHARACTER/ENTITIES/PLAYERCHARACTER.ENTITY.MBIN",
-                    ["MXML_CHANGE_TABLE"] =
-                    {
-                        {
-                            -- Additive flight animations: preserves vanilla JETPACK clip while normalJetpackUntilToggle is active
-                            ["PRECEDING_KEY_WORDS"] = {"Anims"},
-                            ["ADD"] = [[
-                                <Property name="Anims" value="TkAnimationData">
-                                  <Property name="Anim" value="AEROSKIM_HOVER" />
-                                  <Property name="Filename" value="]] .. HOVER_ANIM_CLIP .. [[" />
-                                  <Property name="AnimType" value="Loop" />
-                                  <Property name="FrameStart" value="0" />
-                                  <Property name="FrameEnd" value="0" />
-                                  <Property name="StartNode" value="" />
-                                  <Property name="ActionFrame" value="-1" />
-                                  <Property name="Speed" value="1.0" />
-                                  <Property name="OffsetMin" value="0" />
-                                  <Property name="OffsetMax" value="0" />
-                                  <Property name="Delay" value="0" />
-                                  <Property name="Priority" value="9" />
-                                  <Property name="Additive" value="false" />
-                                  <Property name="Mirrored" value="false" />
-                                  <Property name="Active" value="true" />
-                                </Property>
-                                <Property name="Anims" value="TkAnimationData">
-                                  <Property name="Anim" value="AEROSKIM_CRUISE" />
-                                  <Property name="Filename" value="]] .. CRUISE_ANIM_CLIP .. [[" />
-                                  <Property name="AnimType" value="Loop" />
-                                  <Property name="FrameStart" value="0" />
-                                  <Property name="FrameEnd" value="0" />
-                                  <Property name="StartNode" value="" />
-                                  <Property name="ActionFrame" value="-1" />
-                                  <Property name="Speed" value="1.15" />
-                                  <Property name="OffsetMin" value="0" />
-                                  <Property name="OffsetMax" value="0" />
-                                  <Property name="Delay" value="0" />
-                                  <Property name="Priority" value="10" />
-                                  <Property name="Additive" value="false" />
-                                  <Property name="Mirrored" value="false" />
-                                  <Property name="Active" value="true" />
-                                </Property>
-                            ]]
-                        }${poseTriggerAdd}
-                    }
-                }${emoteTableSection}
+                }
+                -- PLAYERCHARACTER.ENTITY and EMOTEMENU are intentionally NOT patched: the added
+                -- animations/emotes were never used by the runtime, and the EMOTEMENU ADD broke the
+                -- in-game Quick Menu. Presets/pose are switched via F5/F6 or the NMS.py GUI instead.
             }
         }
     }
@@ -2837,19 +3266,20 @@ Option A — Windows 1-Click Self-Contained Deployer (${folderName}_Deploy.bat):
   2. Backs up your %APPDATA%\\HelloGames\\NMS saves & GCMODSETTINGS.MXML.
   3. Installs ${folderName}.lua -> <AMUMSS>\\ModScript\\.
   4. Installs AeroSkimFlight.py + aero_skim_settings.json -> <pyMHF>\\Mods\\.
-  5. Installs ${folderName}\\ runtime settings into GAMEDATA\\MODS\\${folderName}\\.
+  5. Installs ${folderName}\\ (GLOBALS\\*.EXML + runtime settings) into GAMEDATA\\MODS\\${folderName}\\.
   6. Sets DisableAllMods to false in GCMODSETTINGS.MXML and offers to run BUILDMOD.bat.
 
-Option B — Manual AMUMSS Conflict-Free Build (Required for MXML Merging):
+Option B — Manual AMUMSS Build (only to merge with other mods that edit the same globals):
 1. Place AMUMSS_Script/${folderName}.lua into <Your AMUMSS>\\ModScript\\
 2. Double-click BUILDMOD.bat and press Y when prompted to install.
 3. Confirm the compiled mod folder exists at:
      <Your NMS Install>\\GAMEDATA\\MODS\\${folderName}\\
 
 Note on MXML_Templates_Reference/:
-  Partial MXML templates are placed in MXML_Templates_Reference/ for inspection
-  only. Never copy partial .MXML snippets raw into GAMEDATA\\MODS\\ because NMS
-  5.50+ requires AMUMSS-merged .EXML/.MBIN outputs rather than raw partial XML.
+  The player and camera globals ship ready to load as partial EXML files in
+  ${folderName}\\GLOBALS\\ (NMS 5.50+ reads loose partial EXML from GAMEDATA\\MODS\\).
+  MXML_Templates_Reference/ holds the same snippets plus unused entity/menu
+  experiments for inspection only; do not copy those into GAMEDATA\\MODS\\.
 
 =====================================================================
 2. ENABLING LIVE VECTOR FLIGHT & QUICK-MENU PRESETS (pyMHF + NMS.py)
@@ -3620,6 +4050,74 @@ if __name__ == "__main__":
 `;
 }
 
+const SUIT_PRESET_KEYS: Record<string, string> = {
+  'balanced-ship-skip': 'cruiser',
+  'interplanetary-supersonic': 'interplanetary',
+  'precision-explorer': 'explorer',
+  custom: 'custom',
+};
+
+/** Settings for the external Suit flight process (aeroskim_suit.default.json). */
+export function generateSuitDefaultsJson(
+  config: FlightModConfig,
+  presets: FlightPreset[] = FLIGHT_PRESETS,
+): string {
+  // Ship-scale speeds (u/s). For reference, Fly Like Iron Man tops out around 220 u/s on a planet,
+  // about 530 with afterburner, sonic bursts above 1000, and the physics engine stops at about 20000.
+  const ship: Record<string, [number, number, number]> = {
+    'balanced-ship-skip': [180, 500, 6000],
+    'interplanetary-supersonic': [260, 800, 19000],
+    'precision-explorer': [90, 260, 3000],
+    custom: [200, 600, 10000],
+  };
+  const out: Record<string, unknown> = {};
+  for (const preset of presets) {
+    const p = { ...config, ...preset.config };
+    const [cruise, boost, space] = ship[preset.id] ?? [200, 600, 10000];
+    out[SUIT_PRESET_KEYS[preset.id] ?? preset.id] = {
+      name: preset.name,
+      cruise_speed: cruise,
+      boost_speed: boost,
+      space_speed: space,
+      space_spool_time: 4,
+      accel: Math.round(cruise * 0.9),
+      brake: p.airBrake,
+      hover_drag: 2.5,
+      climb_speed: Math.round(Math.max(30, cruise * 0.35)),
+      strafe_speed: 20,
+      sonic_threshold: Math.round(cruise * 0.8),
+      turn_grip: 3.0,
+    };
+  }
+  const first = Object.keys(out)[0] ?? 'cruiser';
+  return `${JSON.stringify(
+    {
+      version: 2,
+      active_preset: first,
+      presets: out,
+      options: {
+        hold_space: true,
+        infinite_fuel: config.fuelMode === 'infinite',
+        invert_pitch: config.mirrorShipInvertY,
+        control_scheme: 'ship',
+        ship_turn_rate: 110,
+        ship_yaw_rate: 70,
+        throttle_up_time: 2.0,
+        throttle_down_time: 1.2,
+        double_tap_window: config.doubleTapWindow,
+        pitch_angle_deg: 30,
+        sonic_kick: 40,
+        auto_land: true,
+        write_facing: true,
+        show_hud: true,
+        block_pad_actions: true,
+      },
+    },
+    null,
+    2,
+  )}\n`;
+}
+
 export function generateStartFlightBat(config: FlightModConfig): string {
   const folderName = config.modName.replace(/[^a-zA-Z0-9_-]/g, '') || 'AeroSkimJetpack';
   return `@echo off
@@ -3640,44 +4138,72 @@ if not exist "%LAUNCHER%" (
   exit /b 1
 )
 
-for %%P in ("%AEROSKIM_HOME%.venv-nmspy\\Scripts\\python.exe" "%LOCALAPPDATA%\\pymhf\\.venv\\Scripts\\python.exe") do (
-  if exist %%P (
-    %%P -c "import nmspy, pymhf" >nul 2>&1
-    if %errorlevel%==0 (
-      %%P -u "%LAUNCHER%" %*
-      goto :done
-    )
-  )
-)
+rem NOTE: errorlevel is checked with flat "if errorlevel" + goto, never %%errorlevel%%
+rem inside a ( ) block, because cmd expands %%errorlevel%% before the block runs.
+set "PYEXE="
+if exist "%AEROSKIM_HOME%.venv-nmspy\\Scripts\\python.exe" set PYEXE="%AEROSKIM_HOME%.venv-nmspy\\Scripts\\python.exe"
+if not defined PYEXE if exist "%LOCALAPPDATA%\\pymhf\\.venv\\Scripts\\python.exe" set PYEXE="%LOCALAPPDATA%\\pymhf\\.venv\\Scripts\\python.exe"
+if defined PYEXE goto :check_pkgs
 
 where py >nul 2>&1
-if %errorlevel%==0 (
-  py -3 -c "import nmspy, pymhf" >nul 2>&1
-  if %errorlevel%==0 (
-    py -3 -u "%LAUNCHER%" %*
-    goto :done
-  )
-  echo [INFO] Installing missing pymhf / nmspy packages for Python 3...
-  py -3 -m pip install --upgrade pymhf nmspy
-  py -3 -u "%LAUNCHER%" %*
-  goto :done
-)
+if errorlevel 1 goto :try_python
+rem pymhf/nmspy dependencies (dearpygui, pinned regex) only ship Windows wheels up to
+rem Python 3.13, so prefer 3.13 / 3.12 over a newer default interpreter.
+set "PYEXE=py -3.13"
+py -3.13 -c "pass" >nul 2>&1
+if not errorlevel 1 goto :check_pkgs
+set "PYEXE=py -3.12"
+py -3.12 -c "pass" >nul 2>&1
+if not errorlevel 1 goto :check_pkgs
+set "PYEXE=py -3"
+goto :check_pkgs
 
+:try_python
 where python >nul 2>&1
-if %errorlevel%==0 (
-  python -c "import nmspy, pymhf" >nul 2>&1
-  if %errorlevel%==0 (
-    python -u "%LAUNCHER%" %*
-    goto :done
-  )
-  echo [INFO] Installing missing pymhf / nmspy packages for Python...
-  python -m pip install --upgrade pymhf nmspy
-  python -u "%LAUNCHER%" %*
+if errorlevel 1 goto :no_python
+set "PYEXE=python"
+
+:check_pkgs
+echo [INFO] Using Python: %PYEXE%
+%PYEXE% -c "import nmspy, pymhf" >nul 2>&1
+if not errorlevel 1 goto :launch
+echo [INFO] Installing missing pymhf / nmspy packages...
+%PYEXE% -m pip install --upgrade pymhf nmspy
+%PYEXE% -c "import nmspy, pymhf"
+if errorlevel 1 (
+  echo.
+  echo [ERROR] pymhf / nmspy could not be installed or imported with %PYEXE%.
+  echo pymhf needs Python 3.12 or 3.13 on Windows; 3.14+ is not supported by its dependencies yet.
+  echo Install it with:  py install 3.13
+  echo then run this launcher again.
   goto :done
 )
 
+:launch
+rem Use the standard NMS.py entry point. The custom run_aeroskim_nmspy.py launcher injected
+rem with an empty EXE_NAME (pymem "Invalid argument") and is kept only as a fallback:
+rem set AEROSKIM_LEGACY_LAUNCHER=1 to use it.
+if defined AEROSKIM_LEGACY_LAUNCHER (
+  %PYEXE% -u "%LAUNCHER%" %*
+  goto :done
+)
+rem External AeroSkim Suit (flight process + Suit Control window), like Fly Like Iron Man.
+rem Set AEROSKIM_NO_SUIT=1 to fly with the in-game runtime only.
+set "SUIT=%AEROSKIM_HOME%AeroSkimSuit"
+if defined AEROSKIM_NO_SUIT goto :launch_game
+if not exist "%SUIT%\\aeroskim_flight.py" goto :launch_game
+echo [INFO] Starting AeroSkim Suit: flight process + Suit Control window + flight HUD
+start "AeroSkim Suit - flight" /min %PYEXE% -u "%SUIT%\\aeroskim_flight.py"
+start "AeroSkim Suit Control" /min %PYEXE% "%SUIT%\\aeroskim_suit.py"
+if exist "%SUIT%\\aeroskim_hud.py" start "AeroSkim HUD" /min %PYEXE% "%SUIT%\\aeroskim_hud.py"
+:launch_game
+echo [INFO] First run: when asked for the mod directory, choose %APPDATA%\\pymhf\\Mods
+%PYEXE% -m pymhf run nmspy
+goto :done
+
+:no_python
 echo [ERROR] Python 3 was not found in PATH.
-echo Install Python 3.11+ from https://www.python.org/downloads/ (check "Add Python to PATH")
+echo Install Python 3.13 from https://www.python.org/downloads/ (check "Add Python to PATH")
 echo and then double-click Start_AeroSkim_Flight.bat again.
 :done
 echo.
@@ -3808,10 +4334,29 @@ def find_amumss_dir(explicit: str = ""):
     return ""
 
 
+def configured_pymhf_mod_dir():
+    """mod_dir from pyMHF's own NMS.py config: the folder 'pymhf run nmspy' really loads."""
+    appdata = os.environ.get("APPDATA")
+    if not appdata:
+        return ""
+    cfg = os.path.join(appdata, "pymhf", "nmspy", "pymhf.local.toml")
+    try:
+        with open(cfg, "r", encoding="utf-8") as f:
+            m = re.search(r'^\\s*mod_dir\\s*=\\s*"([^"]+)"', f.read(), re.M)
+    except OSError:
+        return ""
+    if m and os.path.isdir(m.group(1)):
+        return os.path.abspath(m.group(1))
+    return ""
+
+
 def find_pymhf_mods_dir(explicit: str = "", nms_dir: str = ""):
     if explicit:
         mods_sub = os.path.join(explicit, "Mods")
         return os.path.abspath(mods_sub if os.path.isdir(mods_sub) else explicit)
+    configured = configured_pymhf_mod_dir()
+    if configured:
+        return configured
     candidates = []
     appdata = os.environ.get("APPDATA")
     if appdata:
@@ -3998,6 +4543,11 @@ def main():
                 open(os.path.join(pymhf_root, "run_aeroskim_nmspy.py"), "wb").write(files[RUN_NMSPY_REL])
             if START_BAT_REL in files:
                 open(os.path.join(pymhf_root, "Start_AeroSkim_Flight.bat"), "wb").write(files[START_BAT_REL])
+            for rel, data in files.items():
+                if rel.startswith("AeroSkimSuit/") and not rel.endswith("/"):
+                    dest = os.path.join(pymhf_root, *rel.split("/"))
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    open(dest, "wb").write(data)
             print(f"  [OK] Installed pyMHF runtime + launcher -> {py_dest}")
 
     if not (nms_dir and amumss_dir and pymhf_mods):
@@ -4061,6 +4611,10 @@ function buildArchiveZip(
     modFolder.file('aero_skim_settings.schema.json', generateSettingsSchemaJson());
     modFolder.file('CONTROLLER_SHIP_PIGGYBACK.txt', generateControllerBridgeGuide(config, presets));
     modFolder.file('README_VORTEX.txt', generateVortexReadme(config));
+    // NMS 5.50+ loads loose partial EXML globals straight from GAMEDATA/MODS/<mod>/ (same layout as
+    // current mods such as "Must Go Faster" for 6.45): only the listed properties are overridden.
+    modFolder.file('GLOBALS/GCPLAYERGLOBALS.GLOBAL.EXML', generatePlayerGlobalsMxml(config));
+    modFolder.file('GLOBALS/GCCAMERAGLOBALS.GLOBAL.EXML', generateCameraGlobalsMxml(config));
   }
 
   // Keep partial MXML snippets in MXML_Templates_Reference/ so Vortex/manual drop never overwrites full vanilla tables
@@ -4090,6 +4644,13 @@ function buildArchiveZip(
     launcherFolder.file('run_aeroskim_nmspy.py', generateRunNmspyPy(config));
   }
   zip.file('Start_AeroSkim_Flight.bat', generateStartFlightBat(config).replace(/\r?\n/g, '\r\n'));
+
+  // External Suit: flight process + Suit Control window (installed to <pyMHF>/AeroSkimSuit/)
+  const suitFolder = zip.folder('AeroSkimSuit');
+  if (suitFolder) {
+    for (const [name, text] of Object.entries(EXTERNAL_SCRIPTS)) suitFolder.file(name, text);
+    suitFolder.file('aeroskim_suit.default.json', generateSuitDefaultsJson(config, presets));
+  }
 
   // Include AMUMSS .lua in root and AMUMSS_Script/ for conflict-free merging
   zip.file(`${folderName}.lua`, generateAmumssLua(config, presets));
@@ -4292,6 +4853,15 @@ function Find-PyMhfModsDir([string]$Explicit, [string]$NmsDir) {
     if (Test-Path -LiteralPath $sub) { return $sub }
     return $Explicit
   }
+  # Prefer the mod_dir pyMHF itself is configured to load (pymhf run nmspy)
+  $localCfg = Join-Path $env:APPDATA 'pymhf\\nmspy\\pymhf.local.toml'
+  if (Test-Path -LiteralPath $localCfg) {
+    $m = Select-String -LiteralPath $localCfg -Pattern '^\\s*mod_dir\\s*=\\s*["'']([^"'']+)["'']' | Select-Object -First 1
+    if ($m) {
+      $configured = $m.Matches[0].Groups[1].Value -replace '/', '\\'
+      if (Test-Path -LiteralPath $configured) { return $configured }
+    }
+  }
   $cands = @(
     (Join-Path $env:APPDATA 'pymhf\\Mods'),
     (Join-Path $env:LOCALAPPDATA 'pymhf\\Mods'),
@@ -4455,6 +5025,14 @@ try {
         Copy-Item -LiteralPath $startBatSrc -Destination (Join-Path $pyRoot 'Start_AeroSkim_Flight.bat') -Force
         Copy-Item -LiteralPath $startBatSrc -Destination (Join-Path $BatDir 'Start_AeroSkim_Flight.bat') -Force
       }
+      $suitSrc = Join-Path $extractDir 'AeroSkimSuit'
+      if (Test-Path -LiteralPath $suitSrc) {
+        foreach ($suitDst in @((Join-Path $pyRoot 'AeroSkimSuit'), (Join-Path $BatDir 'AeroSkimSuit'))) {
+          New-Item -ItemType Directory -Force -Path $suitDst | Out-Null
+          Copy-Item -Path (Join-Path $suitSrc '*') -Destination $suitDst -Recurse -Force
+        }
+        Write-Host "[OK] Installed AeroSkim Suit (flight process + Suit Control) -> $pyRoot\\AeroSkimSuit" -ForegroundColor Green
+      }
       Write-Host "[OK] Installed pyMHF runtime & Start_AeroSkim_Flight.bat -> $pyRoot" -ForegroundColor Green
     }
   } else {
@@ -4470,6 +5048,12 @@ try {
       }
       if (Test-Path -LiteralPath $startBatSrc) {
         Copy-Item -LiteralPath $startBatSrc -Destination (Join-Path $BatDir 'Start_AeroSkim_Flight.bat') -Force
+      }
+      $suitSrc = Join-Path $extractDir 'AeroSkimSuit'
+      if (Test-Path -LiteralPath $suitSrc) {
+        $suitDst = Join-Path $BatDir 'AeroSkimSuit'
+        New-Item -ItemType Directory -Force -Path $suitDst | Out-Null
+        Copy-Item -Path (Join-Path $suitSrc '*') -Destination $suitDst -Recurse -Force
       }
       Write-Host "[OK] Created portable Start_AeroSkim_Flight.bat & Mods\\ right next to deployer!" -ForegroundColor Green
     }
@@ -4491,7 +5075,8 @@ try {
     if (Test-Path -LiteralPath $buildBat) {
       $shouldRun = $RunAmumss
       if (-not $shouldRun -and -not $NonInteractive) {
-        $yn = Read-Host 'Launch AMUMSS BUILDMOD.bat now to compile & merge into GAMEDATA\\MODS? (Y/N)'
+        Write-Host '[INFO] Globals are already installed as loose EXML; an AMUMSS build is only needed to merge with other mods that edit the same globals.' -ForegroundColor Cyan
+        $yn = Read-Host 'Launch AMUMSS BUILDMOD.bat anyway? (Y/N, default N)'
         $shouldRun = ($yn -match '^[Yy]')
       }
       if ($shouldRun) {

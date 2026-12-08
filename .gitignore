@@ -6,3 +6,29 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# AeroSkim Suit runtime files
+src/mod/external/aeroskim_flight_log.txt
+src/mod/external/aeroskim_suit.json
+__pycache__/
+
+# FLIM runtime output (logs, state, user settings)
+flim/app/*_log.txt
+flim/app/nmspy_out.txt
+flim/app/nmspy_state/
+flim/settings.ini
+flim/panel.json
+flim/app/config.json
+flim/app/flight_out.txt
+flim/app/*.flag
+flim/app/*.pkl
+
+flim/app/watercam_stock.bin
+
+# Local-only: backups of parts removed from the mod, deployed copies, rotated logs, session settings
+backup/
+deploy/AeroSkimSuit/
+deploy/Start_AeroSkim_Flight.bat
+flim/app/*.old.txt
+flim/app/*.prev.txt
+flim/settings.*.ini
