@@ -1,4 +1,4 @@
-"""Build-specific addresses for Fly Like Iron Man, read from offsets.json.
+"""Build-specific addresses for AeroPak, read from offsets.json.
 
 FLIM 1.0.1 hard-coded addresses for NMS build 185034. AeroPak's tools/offsets/find_offsets.py
 re-finds every one of them on the installed build and writes offsets.json; this module serves them.

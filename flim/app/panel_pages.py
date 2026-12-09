@@ -127,7 +127,7 @@ ROWS = [
         lambda V: f"Double-tap {K(V, 'back')} within this for a hard brake: two mini booms from your palms.",
         "slider", (0.15, 0.6, 0.01), _secs(2)),
     Row("FLIGHT", "tricks", "flight", "dive_lands", "Super-hero landing",
-        "A steep dive straight into the ground lands you in the super-hero pose.", "toggle", None, None),
+        "A steep dive straight into the ground lands you.", "toggle", None, None),
     Row("FLIGHT", "tricks", "flight", "flip_strafe", "Flip strafe",
         lambda V: f"Swap {K(V, 'left')} and {K(V, 'right')} if sidestepping goes the wrong way.", "toggle", None, None),
     Row("POWERS", "burner", "flight", "afterburner_mode", "Afterburner key",
@@ -215,7 +215,7 @@ ROWS = [
     Row("VISUALS", "camera", "effects", "pose", "Look",
         "JETPACK: you fly like the game's own jetpack, with its glow and no flame trail. IRON MAN: the hands-out "
         "hover, palms tilting back as the throttle opens, and backpack flames on the afterburner.",
-        "choice", (("jetpack", "jetpack"), ("ironman", "iron man")), None),
+        "choice", (("jetpack", "jetpack"),), None),
     Row("VISUALS", "camera", "effects", "hazard_effects_in_flight", "Hazard effects in flight",
         "Off: the game's frost, heat, toxic and radiation screen effects stay away while you fly, as in a ship "
         "(they come back when you land).", "toggle", None, None),
@@ -405,7 +405,7 @@ def controls_text(V, pad=None):
     lines = controls_lines(V, pad)
     w = max(len(a) for a, _ in lines) + 3
     body = "\n".join(f"{a} {'.' * (w - len(a))} {b}" for a, b in lines)
-    return f"FLY LIKE IRON MAN // CONTROLS\n{body}\n\nFly Like Iron Man by DooDooDevan\n"
+    return f"AEROPAK // CONTROLS\n{body}\n"
 def _wav_secs(path):
     try:
         with wave.open(str(path), "rb") as f:

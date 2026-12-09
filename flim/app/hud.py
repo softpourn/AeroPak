@@ -155,7 +155,7 @@ class Overlay:
         u32.RegisterClassW(ctypes.byref(wc))
         ex = 0x80000 | 0x20 | 0x8 | 0x80 | 0x8000000
         u32.CreateWindowExW.restype = wt.HWND
-        self.hwnd = u32.CreateWindowExW(ex, "IronManHUD", "Iron Man HUD", 0x80000000, 0, 0, W, H,
+        self.hwnd = u32.CreateWindowExW(ex, "AeroPakHUD", "AeroPak HUD", 0x80000000, 0, 0, W, H,
                                         None, None, hinst, None)
         self.shown = False
         self.size = (W, H)
@@ -338,7 +338,7 @@ class Shock:
     _wave = staticmethod(_shock_wave)
     def __init__(self, hinst):
         ex = 0x80000 | 0x20 | 0x8 | 0x80 | 0x8000000
-        self.hwnd = u32.CreateWindowExW(ex, "IronManHUD", "Iron Man Shock", 0x80000000, 0, 0, 1, 1,
+        self.hwnd = u32.CreateWindowExW(ex, "AeroPakHUD", "AeroPak Shock", 0x80000000, 0, 0, 1, 1,
                                         None, None, hinst, None)
         self.size, self.mdc, self.view, self.shown = None, None, None, False
         self.lut = shock_colours()

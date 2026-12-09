@@ -4,7 +4,7 @@ import os
 import sys
 import threading
 import time
-from ctypes import c_bool, c_uint32, c_uint64
+from ctypes import c_bool, c_float, c_uint32, c_uint64
 import nmspy.data.types as nms
 from pymhf import FUNCDEF, Mod
 from pymhf.core.hooking import manual_hook
@@ -89,6 +89,25 @@ class LimbJets(Mod):
                  func_def=FUNCDEF(restype=c_bool, argtypes=[c_uint64, c_uint32]), detour_time="before")
     def builder_before(self, cap, node):
         self._call("builder_before", cap, node)
+    @nms.cGcShipHUD.RenderHeadsUp.before
+    def ship_hud_render_before(self, this):
+        self._call("ship_hud_render_before", this)
+    @nms.cGcShipHUD.RenderHeadsUp.after
+    def ship_hud_render_after(self, this):
+        self._call("ship_id_out")
+    @manual_hook("ShipHUDUpdate", offset=0x9E4800, func_def=FUNCDEF(restype=None, argtypes=[c_uint64, c_float]),
+                 detour_time="before")
+    def ship_hud_update_before(self, this, dt):
+        # AeroPak: the ship's planet pick runs with your ship in place while AeroPull is equipped in flight
+        self._call("ship_id_in")
+    @manual_hook("ShipHUDUpdate", offset=0x9E4800, func_def=FUNCDEF(restype=None, argtypes=[c_uint64, c_float]),
+                 detour_time="after")
+    def ship_hud_update_after(self, this, dt):
+        self._call("ship_id_out")
+    @nms.cGcPlayerHUD.RenderHeadsUp.after
+    def player_hud_render_after(self, this):
+        # AeroPak: the ship's heads-up (planet panel, tagging) in suit flight in space
+        self._call("player_hud_render_after", this)
     @nms.cGcPlayerCharacterComponent.Update.after
     def update_after(self, this, lfTimeStep):
         self._maybe_reload()

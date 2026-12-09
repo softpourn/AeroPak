@@ -271,7 +271,7 @@ def _set_title(text):
         pass
 _title = [None]
 def title(text):
-    t = f"Iron Man: {text}"
+    t = f"AeroPak: {text}"
     if t != _title[0]:
         _title[0] = t
         _set_title(t)

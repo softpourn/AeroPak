@@ -1,6 +1,7 @@
 import ctypes
 import ctypes.wintypes as wt
 import math
+import random
 import re
 import struct
 import threading
@@ -16,6 +17,19 @@ SHIPPED = {BACK_MIN: 4.0, BACK_MAX: 7.2, FOV: 70.0}
 SPACE_CAM = G + 0x2CE0
 S_BACK_MIN, S_BACK_MAX = SPACE_CAM + 0x20, SPACE_CAM + 0x1C
 SPACE_SHIPPED = {S_BACK_MIN: 4.0, S_BACK_MAX: 5.4}
+# AeroPak 2026-12-07: the camera actually live while suit-flying in space is this block (named CHARUNDERWATER; found by
+# pushing every block out in turn at a space hover). Neither block above moves it, so the pull-back never showed.
+ZG_CAM = G + 0x2790
+ZG_BACK_MAX, ZG_BACK_MIN = ZG_CAM + 0x1C, ZG_CAM + 0x20
+ZG_SHIPPED = {ZG_BACK_MAX: 10.0, ZG_BACK_MIN: 8.0}  # the game's own (build 187408)
+# the ship's camera in space, measured from its frames (camera distance x its stationary one): cruise ~2, boost ~2.4,
+# and the pulse drive pulls back in to ~1.55 with a wide view. Reeled in a touch (user 2026-12-07: "a little too small";
+# the wider view and the game's own speed pull-back add to these)
+SPACE_DIST_CRUISE = 1.15  # 2026-12-08c: a real ramp: hover 1 -> cruise 1.15 -> boost / warp 1.375 (was 1.35, flat)
+SPACE_DIST_BOOST = 1.375  # 2026-12-08b: boost pulled halfway in; warp = the boost distance;   # boosting (the comet trail full); 2026-12-08 was 1.9: too far, too fast
+SPACE_DIST_WARP = 1.375  # 2026-12-08b: boost pulled halfway in; warp = the boost distance;    # the pulse drive
+SPACE_FOV_BOOST = 4.0     # deg wider boosting
+SPACE_FOV_WARP = 8.0     # deg wider in the pulse drive
 GFX_FOV_BLOCK = O.layout("speedfx.GFX_FOV_BLOCK", 0xAC)  # cTkGraphicsSettings.FoVInShip
 GFX_BLUR = O.layout("speedfx.GFX_BLUR", 0xC8)  # cTkGraphicsSettings.MotionBlurStrength
 try:
@@ -32,33 +46,34 @@ SONIC_EASE_IN = 0.18
 _SHIPPED_FX = dict(DIVE=DIVE, BURNER=BURNER, SONIC=SONIC, WARP=WARP)
 strength = 1.0
 STRENGTH_MAX = 2.0
-CAP_DIST = 3.4
+CAP_DIST = 4.8  # AeroPak: was 3.4
 CAP_FOV = 60.0
 START_OK_DIST = (0.25, 12.6)
-SPEED_DIST_MAX = 2.1      # AeroPak minimal style: camera distance at top speed (1 = the game's own; was 1.6)
-COMET_PULL = 0.9          # and this much further as the comet trail comes in (boost and warp)
+# AeroPak: further the faster you go: hover 1x, full cruise ~2.6x, boost ~4.3x, pulse drive WARP_DIST
+SPEED_DIST_MAX = 2.1  # 2026-12-08c: the repo's planet speed pull-back back (was cut to 1.4)
+COMET_PULL = 0.4  # 2026-12-08c: boost pulls the camera out again (was cut to 0.08; repo 0.9)
+WARP_DIST = 1.5  # 2026-12-08b: boost pulled halfway in; warp = the boost distance;           # the pulse drive's distance (the farthest)
 SPEED_FRAC_CAP = 1.6      # boosting past top speed pulls back a little further, up to here
 SPEED_BLUR_MAX = 0.3      # a light motion blur at top speed (the old effects went to 0.85)
-SPEED_EASE_IN, SPEED_EASE_OUT = 1.2, 1.6
+SPEED_EASE_IN, SPEED_EASE_OUT = 1.2, 1.6  # 2026-12-08c: the repo's ramp-in back (was 2.4)  # 2026-12-08: eases out half as fast (was 1.2)
 blur_on = True
 # AeroPak: a level camera in flight. The airborne follow camera (CharacterAirborneCam) sits above you and
 # rises further as you pitch (the slope adjusts), so you look down on yourself. While flying these are
 # flattened; landing puts the game's own values back. (field offset, value in flight)
 LEVEL_CAM = True
 # AeroPak: the game's camera shakes (GcCameraGlobals.CameraShakeTable, 0xC0 per entry, Name at 0x70,
-# StrengthScale at 0xA0). While flying: none at a hover; the jetpack / atmosphere / speed shakes come in only at
-# high speed, as a speed cue. Rocket boots' big shake stays off in flight. Stock scales put back when not flying.
-# The black, pixelated hole (2026-12-06) came from writing 0: now only the jetpack's shake is touched, and never
-# below SHAKE_FLOOR x stock (barely there at a hover), back to the game's own at speed. The rest stay stock.
+# StrengthScale at 0xA0). StrengthScale DIVIDES the shake: smaller = stronger (0 = a black, pixelated hole; 0.001
+# spun the camera into a blur, 2026-12-07; the old "floor" of 0.1 x stock made the jetpack shake 10x stronger at a
+# hover, the hover shake). While flying: a hover has no shake, like a space hover (the game runs none there):
+# StrengthScale x SHAKE_QUIET; it comes back to the game's own across SHAKE_FROM (planet speed). Rocket boots
+# (500 stock, still wild) stay quiet in flight. Stock values back when not flying. The warp rumble in space is ours.
 SHAKE_ON = True
 SHAKE_TABLE = G + 0x4A00
-SHAKE_STOCK = {"JETPACK": 1.0, "ROCKETBOOTS": 500.0}  # fallbacks; the game's own values are read at start
-# AeroPak: ROCKETBOOTS ships at strength 500 (JETPACK 1); flying in an atmosphere the game ran it (rocket boots were
-# switched on by the old AeroSkimJetpack mod) and shook the camera wildly. Flying it stays at ~JETPACK strength.
-SHAKE_AT_SPEED = {"JETPACK": 1.0, "ROCKETBOOTS": 0.004}  # x stock, at boost / warp speed
-SHAKE_FLOOR = 0.1  # never 0
-SHAKE_FLOORS = {"ROCKETBOOTS": 0.0005}  # x stock at a hover (never 0)
-SHAKE_FROM = (0.9, 1.3)   # speed / top speed: where the shake starts, and where it's full (boost reaches it)
+SHAKE_STOCK = {"JETPACK": 1.0, "ROCKETBOOTS": 500.0, "ATMOSPHERESHAKE": 1.0, "SPEEDSHAKE": 1.0,
+               "THRUSTSHAKE": 1.0, "BOOSTSHAKE": 1.0}  # the game's own (build 187408)
+SHAKE_QUIET = 1000.0      # x stock at a hover: no shake
+SHAKE_ALWAYS_QUIET = ("ROCKETBOOTS",)
+SHAKE_FROM = (0.9, 1.3)   # speed / top speed: where the shake starts, and where it's the game's own
 SHAKE_EASE = 0.5           # s
 LEVEL_FIELDS = ((CAM + 0x80, 0.0),    # OffsetY: the look point's height (game -0.6)
                 (CAM + 0x24, 0.0),    # BackSlopeAdjust (game -1.8)
@@ -66,7 +81,27 @@ LEVEL_FIELDS = ((CAM + 0x80, 0.0),    # OffsetY: the look point's height (game -
                 (CAM + 0xCC, 0.0),    # UpSlopeAdjust (game -1.35)
                 (CAM + 0xF0, 0.0))    # VertRotationOffset (game 1)
 LEVEL_STOCK = (-0.6, -1.8, -1.8, -1.35, 1.0)  # the game's own values, same order
+# AeroPak: the jetpack camera everywhere. While flying (planet, space, hover or at speed) the planet airborne camera
+# takes the game's own space-jetpack camera values, read live from the space block (which nothing here changes);
+# landing puts the planet's own back. Replaces the "level camera" above (JET_CAM = False goes back to it).
+JET_CAM = False  # 2026-12-08: off: copying the space values raised the camera 3 m and tipped it down (top of the head); the repo camera
+# fields of the block where the two cameras differ (or that the old level camera changed); the back distances
+# (0x1C / 0x20) are the speed pull-back's, and CenterStart (0x3C) is the recentre control's
+JET_FIELDS = (0x24, 0x28, 0x2C, 0x30, 0x34, 0x38, 0x44, 0x4C, 0x50, 0x68, 0x70, 0x80, 0x98, 0x9C, 0xB4, 0xB8,
+              0xCC, 0xE0, 0xE8, 0xEC, 0xF0, 0x12C, 0x130, 0x13C)
+# the planet airborne camera's own values (build 187408), to repair a block a crash left with the space values
+JET_PLANET_STOCK = {0x24: -1.8, 0x28: -1.8, 0x2C: 2.0, 0x30: 2.8, 0x34: 2.2, 0x38: 0.17, 0x44: 0.9, 0x4C: 3.0,
+                    0x50: 10.0, 0x68: 31.0, 0x70: 5.0, 0x80: -0.6, 0x98: 0.0, 0x9C: 0.0, 0xB4: 10.0, 0xB8: 0.065,
+                    0xCC: -1.35, 0xE0: 3.0, 0xE8: 60.0, 0xEC: -60.0, 0xF0: 1.0, 0x12C: 7.0, 0x130: 3.5, 0x13C: 2.0}
 START_OK_FOV = (-31.0, CAP_FOV + 5.0)
+# AeroPak: the warp shake (space only): a fast camera rumble from the view angle and distance jittering together
+WARP_SHAKE_ON = True
+WARP_SHAKE_FOV = 1.6       # deg of view-angle jitter at full shake
+WARP_SHAKE_DIST = 0.12     # x the camera distance of jitter at full shake
+WARP_SHAKE_HZ = (14.0, 23.0, 31.0, 9.0)
+WARP_SHAKE_BOOST = 0.35    # boosting in space: this share of the warp shake...
+WARP_SHAKE_BOOST_FROM = (1.05, 1.5)  # ...coming in across this speed / top speed (boost goes past 1)
+WARP_SHAKE_IN, WARP_SHAKE_OUT = 0.35, 0.8  # s
 class SpeedFX:
     def __init__(self):
         self.pm = self.base = None
@@ -106,6 +141,15 @@ class SpeedFX:
                         pm.write_float(base + a, v)
             except Exception:
                 self.space_ok = False
+            try:  # the zero-g camera too (a crash can leave it pulled back)
+                zv_ = {a: pm.read_float(base + a) for a in ZG_SHIPPED}
+                self.zg_ok = all(START_OK_DIST[0] * v0 <= zv_[a] <= START_OK_DIST[1] * v0 for a, v0 in ZG_SHIPPED.items())
+                if self.zg_ok:
+                    for a, v in ZG_SHIPPED.items():
+                        pm.write_float(base + a, v)
+            except Exception:
+                self.zg_ok = False
+            self.zg_dist = 1.0
             self.cur, self.vel = [1.0, 0.0, 0.0], [0.0, 0.0, 0.0]
             self.fov_out = 0.0
             self.written = None
@@ -210,7 +254,7 @@ class SpeedFX:
         if q != self.written:
             self.written = q
             self._write(*q)
-    def update_speed(self, dt, frac, comet=0.0):
+    def update_speed(self, dt, frac, comet=0.0, warp=False, space=False):
         """AeroPak, the minimal style: the camera eases back as your speed rises (frac = speed / top speed, up
         to SPEED_FRAC_CAP with boost) and a light motion blur; no view widening, no kicks."""
         if not self.ok:
@@ -219,13 +263,39 @@ class SpeedFX:
         f = max(0.0, min(SPEED_FRAC_CAP, frac if math.isfinite(frac) else 0.0)) if self.effects_on else 0.0
         e = f ** 1.3
         c_ = max(0.0, min(1.0, comet if math.isfinite(comet) else 0.0)) if self.effects_on else 0.0
-        tgt = [min(CAP_DIST, 1.0 + (SPEED_DIST_MAX - 1.0) * e + COMET_PULL * c_), 0.0,
-               SPEED_BLUR_MAX * min(1.0, f) if blur_on else 0.0]
+        if space and self.effects_on:  # AeroPak: the ship's camera in space (see SPACE_DIST_*)
+            if warp:
+                d_t, fv_t = SPACE_DIST_WARP, SPACE_FOV_WARP
+            else:
+                d_t = 1.0 + (SPACE_DIST_CRUISE - 1.0) * min(1.0, f) ** 1.3 + (SPACE_DIST_BOOST - SPACE_DIST_CRUISE) * c_
+                fv_t = SPACE_FOV_BOOST * c_
+        else:
+            d_t = WARP_DIST if (warp and self.effects_on) else 1.0 + (SPEED_DIST_MAX - 1.0) * e + COMET_PULL * c_
+            fv_t = 0.0
+        tgt = [min(CAP_DIST, d_t), fv_t, SPEED_BLUR_MAX * min(1.0, f) if blur_on else 0.0]
         for i in range(3):
             self._damp(self.cur, self.vel, i, tgt[i], SPEED_EASE_IN if tgt[i] > self.cur[i] else SPEED_EASE_OUT, dt)
         dist = min(CAP_DIST, max(0.25, self.cur[0]))
-        q = (round(dist, 3), 0.0, round(max(0.0, self.cur[2]), 3), 0.0)
-        self.fov_out = 0.0
+        self.zg_dist = dist if space else 1.0
+        # AeroPak: our own camera rumble, in space only: full in the pulse drive, lighter boosting past cruise
+        sk_t = 0.0
+        if space and self.effects_on and WARP_SHAKE_ON:
+            u_ = min(1.0, max(0.0, (f - WARP_SHAKE_BOOST_FROM[0]) / (WARP_SHAKE_BOOST_FROM[1] - WARP_SHAKE_BOOST_FROM[0])))
+            sk_t = 1.0 if warp else WARP_SHAKE_BOOST * u_ * u_ * (3 - 2 * u_)
+        sk = getattr(self, "_sk", 0.0)
+        sk += (sk_t - sk) * (1.0 - math.exp(-dt / (WARP_SHAKE_IN if sk_t > sk else WARP_SHAKE_OUT)))
+        self._sk = sk = 0.0 if (sk_t == 0.0 and sk < 0.01) else sk
+        fov_j = 0.0
+        if sk > 0.0:
+            ph = self._shk_ph = getattr(self, "_shk_ph", [0.0, 1.3, 2.9, 0.7])
+            for i_, hz_ in enumerate(WARP_SHAKE_HZ):
+                ph[i_] = (ph[i_] + 2 * math.pi * hz_ * dt * (0.85 + 0.3 * random.random())) % (2 * math.pi)
+            n1 = 0.55 * math.sin(ph[0]) + 0.3 * math.sin(ph[1]) + 0.15 * math.sin(ph[2])
+            n2 = 0.6 * math.sin(ph[3]) + 0.4 * math.sin(ph[1] * 1.7)
+            fov_j = WARP_SHAKE_FOV * sk * n1
+            dist += WARP_SHAKE_DIST * sk * n2
+        q = (round(dist, 3), round(self.cur[1] + fov_j, 2), round(max(0.0, self.cur[2]), 3), 0.0)
+        self.fov_out = q[1]
         if q != self.written:
             self.written = q
             self._write(*q)
@@ -234,19 +304,43 @@ class SpeedFX:
         pull-back) in the game; put the game's own back before anything checks them."""
         n_ = 0
         try:
-            for (a, lv), stock in zip(LEVEL_FIELDS, LEVEL_STOCK):
-                if abs(pm.read_float(base + a) - lv) < 1e-4 and abs(lv - stock) > 1e-4:
-                    pm.write_float(base + a, stock)
+            # the old level camera's zeros, in the planet block and in the space block (a build that levelled both)
+            for blk in (CAM, SPACE_CAM):
+                for (a, lv), stock in zip(LEVEL_FIELDS, LEVEL_STOCK):
+                    a = a - CAM + blk
+                    if abs(pm.read_float(base + a) - lv) < 1e-4 and abs(lv - stock) > 1e-4:
+                        pm.write_float(base + a, stock)
+                        n_ += 1
+            # the jetpack camera: planet block fields still holding the space block's value
+            for off, stock in JET_PLANET_STOCK.items():
+                pv, sv = pm.read_float(base + CAM + off), pm.read_float(base + SPACE_CAM + off)
+                if abs(pv - sv) < 1e-4 and abs(sv - stock) > 1e-4:
+                    pm.write_float(base + CAM + off, stock)
                     n_ += 1
         except Exception:
             pass
         return n_
     def level_cam(self, on):
-        """AeroPak: flatten the airborne camera while flying (on), the game's own values back (off)."""
-        on = bool(on) and LEVEL_CAM and self.ok
+        """AeroPak: while flying (on) the planet airborne camera takes the space-jetpack camera's values (JET_CAM),
+        or the old level camera; the game's own values back when not flying (off)."""
+        on = bool(on) and (JET_CAM or LEVEL_CAM) and self.ok
         if on == getattr(self, "_level_on", False):
             return
         pm, b = self.pm, self.base
+        if JET_CAM:
+            try:
+                if on:
+                    self._level_orig = [(CAM + o, pm.read_float(b + CAM + o)) for o in JET_FIELDS]
+                    for o in JET_FIELDS:
+                        pm.write_float(b + CAM + o, pm.read_float(b + SPACE_CAM + o))
+                else:
+                    for a, v in getattr(self, "_level_orig", ()):
+                        pm.write_float(b + a, v)
+                self._level_on = on
+                self.written = None  # the pull-back's base distances change with it
+            except Exception:
+                pass
+            return
         try:
             if on:
                 self._level_orig = [(a, pm.read_float(b + a)) for a, _ in LEVEL_FIELDS]
@@ -271,7 +365,7 @@ class SpeedFX:
                     if nm in SHAKE_STOCK:
                         ent[nm] = ptr + i * 0xC0 + 0xA0
                         v_ = self.pm.read_float(ent[nm])
-                        if math.isfinite(v_) and v_ >= SHAKE_STOCK[nm] * 0.5:  # not one we lowered (a crash)
+                        if math.isfinite(v_) and 0.5 <= v_ / SHAKE_STOCK[nm] <= 2.0:  # not one we changed (a crash)
                             SHAKE_STOCK[nm] = v_
         except Exception:
             ent = {}
@@ -304,7 +398,8 @@ class SpeedFX:
         k = 0.0 if k < 0.005 else (1.0 if k > 0.995 else k)
         for nm, a in ent.items():
             try:
-                self.pm.write_float(a, SHAKE_STOCK[nm] * max(SHAKE_FLOORS.get(nm, SHAKE_FLOOR), SHAKE_AT_SPEED[nm] * k))
+                kk_ = 0.0 if nm in SHAKE_ALWAYS_QUIET else k
+                self.pm.write_float(a, SHAKE_STOCK[nm] * SHAKE_QUIET ** (1.0 - kk_))
             except Exception:
                 pass
         self._shake_on, self._shake_k, self._shake_w = True, k, k
@@ -315,11 +410,16 @@ class SpeedFX:
     def _write(self, dist, fov, blur, back=0.0):
         pm, b = self.pm, self.base
         try:
-            pm.write_float(b + BACK_MIN, SHIPPED[BACK_MIN] * dist + back)
-            pm.write_float(b + BACK_MAX, SHIPPED[BACK_MAX] * dist + back)
+            jet_ = JET_CAM and getattr(self, "_level_on", False)  # flying: the space-jetpack camera's distances
+            pm.write_float(b + BACK_MIN, (SPACE_SHIPPED[S_BACK_MIN] if jet_ else SHIPPED[BACK_MIN]) * dist + back)
+            pm.write_float(b + BACK_MAX, (SPACE_SHIPPED[S_BACK_MAX] if jet_ else SHIPPED[BACK_MAX]) * dist + back)
             if getattr(self, "space_ok", False):
                 pm.write_float(b + S_BACK_MIN, SPACE_SHIPPED[S_BACK_MIN] * dist + back)
                 pm.write_float(b + S_BACK_MAX, SPACE_SHIPPED[S_BACK_MAX] * dist + back)
+            if getattr(self, "zg_ok", False):
+                zd_ = getattr(self, "zg_dist", 1.0) if dist != 1.0 else 1.0
+                pm.write_float(b + ZG_BACK_MAX, ZG_SHIPPED[ZG_BACK_MAX] * zd_ + back)
+                pm.write_float(b + ZG_BACK_MIN, ZG_SHIPPED[ZG_BACK_MIN] * zd_ + back)
             pm.write_float(b + FOV, SHIPPED[FOV] + fov)
             if self.blur_addr is not None:
                 pm.write_float(self.blur_addr, max(self.blur_orig, blur))

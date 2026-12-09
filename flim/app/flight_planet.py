@@ -86,30 +86,36 @@ ACCEL_TIME = 0.45
 BRAKE_TIME = 0.30
 CAM_SMOOTH = 0.04
 CAMERA_PITCH_STEERS = True
-ENTRY_BRAKE_TIME = 4.0   # AeroPak: seconds after entering an atmosphere that the entry brake works
+ENTRY_BRAKE_TIME = 12.0  # 2026-12-08 was 4 ; AeroPak: seconds after entering an atmosphere that the entry brake works
 ENTRY_MAX_K = 1.5        # it bleeds speed down to this times the planet's top speed
-ENTRY_BRAKE_TAU = 0.6
+SHIP_OVERSPEED_BRAKE = 3.0       # game: GcSpaceshipGlobals Control.PlanetEngine.OverspeedBrake
+SHIP_MAX_OVERSPEED_BRAKE = 1000.0  # game: GcSpaceshipGlobals MaxOverspeedBrake (m/s2)
+ENTRY_BRAKE_TAU = 3.0    # 2026-12-08: a taper, not a slam (was 0.6)
+SHIP_TAPER_POW = 1.5     # the pulse drive's speed near a planet: the drop-out speed x (height / drop-out height) ^ this
 ENTRY_DESCENT = 60.0     # and holds the dive to this many m/s downwards
-ENTRY_LEVEL_TAU = 0.35
-TURN_GRIP = 9.0       # AeroPak: how quickly your motion follows a turn (was 4: it slid wide)
+ENTRY_LEVEL_TAU = 1.2    # 2026-12-08 was 0.35
+TURN_GRIP = 6.0       # 2026-12-08b was 9; AeroPak: how quickly your motion follows a turn (was 4: it slid wide)
 # AeroPak: ship-style speed. The game's ships (GcSpaceshipGlobals, the Light/fighter class, S-class bonuses,
 # then +15%) push hard at a fixed thrust until near top speed and ease into it, and bleed extra speed off
 # gently (OverspeedBrake) instead of FLIM's slow exponential creep. m/s^2: (thrust, boost thrust) per place.
 SHIP_FEEL = True
-SHIP_ACCEL = {"planet": (200.0, 430.0), "space": (300.0, 850.0)}  # m/s^2, measured on the user's ship (no bonus)
+# AeroPak: space re-measured 2026-12-07 with tools/shiprec (frame steps, the world's ~2 km re-centres skipped; the
+# earlier space numbers had those re-centres counted as motion, which inflated boost ~2.5x and pulse ~2.2x)
+SHIP_ACCEL = {"planet": (200.0, 430.0), "space": (270.0, 480.0)}  # m/s^2, measured on the user's ship (no bonus)
 # m/s^2: letting go of boost in space, the ship sheds the extra speed fast (measured ~1000 m/s^2), not a glide
 SHIP_DROP = {"space": 1100.0}
 # AeroPak: seconds the ship's boost takes to build to its top and to fall back after letting go (measured
 # 2026-12-07: planet 150 -> 1390 m/s in ~2.8 s, back in ~1.5 s; space 300 -> 3700 in ~4.5 s, back in ~3 s).
 # AeroPak's boost covers its own speed range in the same times.
-SHIP_BOOST_TIME = {"planet": (2.8, 1.5), "space": (4.5, 3.0)}
+SHIP_BOOST_TIME = {"planet": (2.8, 1.5), "space": (3.0, 1.4)}  # space re-measured: 200 -> 1460 in ~3 s, back ~1.4 s
 _SHIP_SHED = [0.0]      # m/s^2 the extra speed sheds at, set when it starts (0 = not shedding)
 # AeroPak: the ship's speeds (measured 2026-12-07), m/s: (full thrust, boost top). These replace the
 # [planet] / [space] top_speed and boost settings while SHIP_FEEL is on.
-SHIP_SPEEDS = {"planet": (200.0, 1390.0), "space": (300.0, 3700.0)}
-# AeroPak: the pulse drive: the game's MiniWarpSpeed (66 km/s; 69.5 measured with bonuses), held until it
-# drops out this far above the planet, then straight down to the exit speed (the ship does it in a frame)
-SHIP_PULSE_KMS = 66.0
+SHIP_SPEEDS = {"planet": (200.0, 1390.0), "space": (215.0, 1460.0)}  # space re-measured (was 300 / 3700)
+# AeroPak: the pulse drive, re-measured 2026-12-07: a jump in one frame to ~30 km/s (the "66 / 69.5" before was
+# inflated by world re-centres), held flat the whole way (no slow-down as a planet nears), then straight down to
+# the exit speed in a frame. Charge: L1 + R1 held ~2.1 s.
+SHIP_PULSE_KMS = 30.0
 SHIP_PULSE_DROP = 12000.0
 SHIP_JERK_TIME = 0.0    # AeroPak: no engine to warm up: the full push from the first frame (the ship eases in ~0.3 s)
 _SHIP_PUSH = [0.0]      # the push right now, m/s^2
@@ -117,20 +123,27 @@ SHIP_ARRIVE = 0.35      # seconds: the soft arrival at the throttle's speed (no 
 SHIP_OVERSPEED = 0.9    # 1/s: how fast speed above the throttle's (a boost or boom you let go of) bleeds off
 # Heading: the ship's follow is rate-limited and damped, not a snap to the camera. These make the body turn
 # after the camera smoothly (the turn rate eases in and out) instead of jerking with every camera twitch.
-HEAD_SMOOTH = 0.12
+HEAD_SMOOTH = 0.2   # 2026-12-08b was 0.12
 HEAD_RATE_SMOOTH = 0.08      # how fast a turn builds up at a hover
 HEAD_RATE_SMOOTH_FAST = 0.35 # ... and at speed (the ship takes ~1.3 s to reach its full turn)
-HEAD_RATE_STOP = 0.12        # a turn settles faster than it starts (the ship: ~0.5 s)
+HEAD_RATE_STOP = 0.25        # 2026-12-08b was 0.12; a turn settles faster than it starts (the ship: ~0.5 s)
 # Turn rate by speed (measured on the user's ship: ~42 deg/s at any speed). AeroPak turns tighter than the
 # ship but never whips round at speed: the cap is TURN_LAT_ACC / speed, between these limits.
 TURN_RATE_MIN = math.radians(63.0)   # the ship's 42 deg/s x1.5, at cruise, boost and warp speeds
 TURN_RATE_MAX = math.radians(200.0)  # slow and hovering
 TURN_LAT_ACC = 300.0                 # m/s^2
+# AeroPak 2026-12-08b: smoother turns, scaled on a log speed axis so it keeps easing all the way up through warp
+TURN_LOG = ((5.0, math.radians(120.0)), (100000.0, math.radians(12.0)))  # (m/s, max turn rate)
+TURN_EASE_LOG = ((5.0, 0.22), (100000.0, 1.0))  # (m/s, s for a turn to build up)
+def _log_lerp(tab, speed):
+    (s0, a), (s1, b) = tab
+    k_ = (math.log(max(s0, float(speed))) - math.log(s0)) / (math.log(s1) - math.log(s0))
+    k_ = min(1.0, max(0.0, k_))
+    return a + (b - a) * k_
 def turn_cap(speed):
-    return max(TURN_RATE_MIN, min(TURN_RATE_MAX, TURN_LAT_ACC / max(1.0, float(speed))))
+    return _log_lerp(TURN_LOG, speed)
 def turn_ease(speed):
-    k_ = min(1.0, max(0.0, (float(speed) - 30.0) / 170.0))
-    return HEAD_RATE_SMOOTH + (HEAD_RATE_SMOOTH_FAST - HEAD_RATE_SMOOTH) * k_
+    return _log_lerp(TURN_EASE_LOG, speed)
 CUR_ENV = "planet"
 LEVEL_DEADZONE = math.radians(12)
 LOOK_PITCH_FULL = math.radians(28)
@@ -140,6 +153,8 @@ STEER_PITCH_RATE = math.radians(115)
 PAD_CENTER_DELAY = 1.5                # and how soon the camera swings back behind you after a look around
 PITCH_RATE_MAX = math.radians(160)  # AeroPak (was 270)
 PITCH_LIMIT = math.radians(85)
+STICK_PITCH = True                    # AeroPak 2026-12-08: pad steering: the left stick's up / down tips the nose, like a ship
+STEER_PITCH_RATE = math.radians(90)   # its rate at full tilt
 CARVE_RATE_MAX = math.radians(240)
 HEAD_HOLD = math.sin(math.radians(3))
 SNAP_ANGLE = math.radians(60)
@@ -470,6 +485,7 @@ class PadRoute:
 ROUTE = PadRoute()
 keys.ROUTE[0] = ROUTE.route
 TAG_UNTIL = [0.0]  # AeroPak: pressing the game's own tag (marker) action until then
+SCAN_UNTIL, SCAN_PREV = [0.0], [False]  # AeroPak: L3 in flight presses the game's own scanner, like the ship
 BLAST = [False]  # AeroPak: Cross firing the blaster while flying (the game's own R2 fire is hidden then)
 def fire_held():
     if bool(_gaks(0x01) & 0x8000) or BLAST[0]:
@@ -481,6 +497,26 @@ def aeropull_btn():
         return True
     return PAD.enabled and PAD.active and PAD._val(PAD.cfg.get("aeropull") or ()) > 0.5
 LT_BRAKE = 2.2        # AeroPak: 1/s, L2 fully pressed: speed falls to a third each half second
+# AeroPak: precision hover. Holding L2 while moving the left stick hovers you around at a walking pace instead of
+# braking or flying off: stick up / down = forward / back along the camera, sideways = strafe (not a turn), the
+# right stick aims, climb / descend still work. L2 with the stick centred is still the hard brake.
+PRECISION_HOVER = True
+PRECISION_SPEED = 6.0  # AeroPak: m/s, about running pace, not sprinting (was 3.0, a walk)
+PRECISION_STICK = 0.2   # left-stick deflection that counts as moving
+PRECISION_TC = 0.25     # s: easing into / out of the precision speed (no lurch)
+def precision_axes(on):
+    """AeroPak: (strafe, forward) from the left stick while L2 is held with the stick moved, flying; else None."""
+    try:
+        if not (PRECISION_HOVER and on and PAD.enabled and PAD.active and PAD.flying):
+            return None
+        if PAD._val(PAD.cfg.get("throttle_down") or ()) <= 0.05:
+            return None
+        p_ = PAD.pad
+        if math.hypot(p_.lx, p_.ly) < PRECISION_STICK:
+            return None
+        return PAD._curve(p_.lx), PAD._curve(p_.ly)
+    except Exception:
+        return None
 LAND_NEAR = 300.0         # AeroPak: m above the planet's sea level: closer than this, holding Square lands gracefully
 LAND_NEAR_SPACE = 25000.0  # m: in space this near a planet, holding Square brings you down onto it
 LAND_DESCENT = (5.0, 45.0)  # m/s down: slowest near the ground, fastest high up (altitude / 2.5 between)
@@ -649,8 +685,10 @@ class HazardShield:
             if g_ is None:
                 return
             if want and self.saved is None:
-                self.saved = [(v if v > 0.0 else s) for v, s in
-                              zip((pm.read_float(g_ + o) for o in self.OFFS), self.STOCK)]
+                # AeroPak: your own values, 0 included (hazard damage off in your difficulty settings is 0; the
+                # old code took 0 for crash damage and put normal hazard damage on, taking your protection away)
+                self.saved = [pm.read_float(g_ + o) for o in self.OFFS]
+                self._mark(self.saved)
                 for o in self.OFFS:
                     pm.write_float(g_ + o, 0.0)
                 if not self.told:
@@ -669,16 +707,38 @@ class HazardShield:
             g_ = self._g()
             for o, v in zip(self.OFFS, self.saved):
                 pm.write_float(g_ + o, v)
+            self._mark(None)
         except Exception:
             pass
         self.saved = None
-    def repair(self):
-        """Startup: a crash mid-flight left the rates at 0: put the shipped values back."""
+    MARK = Path(__file__).resolve().parent / "hazard_shield_saved.txt"
+    def _mark(self, vals):
+        """AeroPak: while the shield is up, your own rates are kept on disk, so a flight script that's stopped
+        mid-flight can be put right by the next one (and only then)"""
         try:
+            if vals is None:
+                self.MARK.unlink(missing_ok=True)
+            else:
+                self.MARK.write_text(" ".join(repr(float(v)) for v in vals))
+        except Exception:
+            pass
+    def repair(self):
+        """Startup: a flight script stopped mid-flight left the rates at 0: put back the values it saved. Without
+        that record, 0 is your own setting (hazard damage off) and stays."""
+        try:
+            if not self.MARK.exists():
+                return
+            vals = [float(x) for x in self.MARK.read_text().split()]
             g_ = self._g()
-            for o, s in zip(self.OFFS, self.STOCK):
-                if pm.read_float(g_ + o) == 0.0:
-                    pm.write_float(g_ + o, s)
+            if len(vals) == len(self.OFFS) and g_ is not None:
+                n_ = 0
+                for o, v in zip(self.OFFS, vals):
+                    if pm.read_float(g_ + o) == 0.0 and v != 0.0:
+                        pm.write_float(g_ + o, v)
+                        n_ += 1
+                if n_:
+                    print(f"hazard shield: put back {n_} of your hazard rate(s) a stopped flight left at 0", flush=True)
+            self._mark(None)
         except Exception:
             pass
 hazard_shield = HazardShield()
@@ -703,6 +763,40 @@ def tame_space_jetpack():
         print(f"space jetpack: couldn't check it ({e!r})", flush=True)
 if BASE:
     tame_space_jetpack()
+SHIP_FRAME = {}
+SHIP_FRAME_FOLLOW = 0.25  # s: with the stick idle the space frame eases back onto the camera
+STEER_DBG = [0.0]
+def ship_steer_space(dt, cf, cu, speed):
+    """AeroPak 2026-12-08: ship steering in space: your own heading (fwd / up), turned by the left stick at the
+    ship's eased turn rates (yaw about your up, pitch about your right), not taken from the camera."""
+    fr = SHIP_FRAME
+    if "f" not in fr:
+        fr["f"], fr["u"], fr["yr"], fr["pr"] = unit(cf), unit(cu - cf * float(np.dot(cu, cf))), 0.0, 0.0
+    yaw_, pitch_ = PAD.steer_axes()
+    sp_ = PAD.cfg.get("steer_speed", 1.0)
+    cap_ = turn_cap(speed)
+    for k_, want_, mx_ in (("yr", yaw_ * sp_ * min(STEER_YAW_RATE, cap_), STEER_YAW_RATE),
+                           ("pr", pitch_ * sp_ * min(STEER_PITCH_RATE, cap_), STEER_PITCH_RATE)):
+        r_ = fr[k_]
+        tc_ = turn_ease(speed) if abs(want_) > abs(r_) and want_ * r_ >= 0 else HEAD_RATE_STOP
+        fr[k_] = r_ + (want_ - r_) * ease(dt, tc_)
+    f, u = fr["f"], fr["u"]
+    if abs(yaw_) < 0.05 and abs(pitch_) < 0.05 and abs(fr["yr"]) < 0.02 and abs(fr["pr"]) < 0.02:
+        # stick idle: the frame follows the camera, as before ship steering (frozen, he was drawn upright in a stale
+        # frame and lay back on screen as the camera moved)
+        cu_ = unit(cu - cf * float(np.dot(cu, cf)))
+        k_ = ease(dt, SHIP_FRAME_FOLLOW)
+        f = unit(f + (unit(cf) - f) * k_)
+        u = unit(u + (cu_ - u) * k_)
+    a_ = fr["yr"] * dt
+    rt = np.cross(f, u)
+    f = f * math.cos(a_) + rt * math.sin(a_)
+    b_ = fr["pr"] * dt
+    f, u = f * math.cos(b_) + u * math.sin(b_), u * math.cos(b_) - f * math.sin(b_)
+    f = unit(f)
+    u = unit(u - f * float(np.dot(u, f)))
+    fr["f"], fr["u"] = f, u
+    return f, np.cross(f, u), u
 def cam_axes():
     r = viewdir.cam_axes(pm, BASE) if viewdir is not None and BASE is not None else None
     if r is None:
@@ -856,10 +950,10 @@ AP_JUMP_EVERY = 0.05    # s between jumps
 AP_MAX = 33000.0       # m/s: the pulse drive's top speed
 AP_W_UP = 2.0          # 1/s: the speed swells up smoothly (log-space spring, like the warp)
 AP_TURN = math.radians(30.0)  # rad/s it curves you toward the target (the ship's tag drag: 15-25)
-AP_PLANET_ALT = 3000.0  # m above the surface where a planet's pull lets go
+AP_PLANET_ALT = 6000.0  # game: GcSpaceshipGlobals PulseDrivePlanetApproachHeight (was 3000); m above the surface where a planet's pull lets go
 AP_AROUND = 2200.0     # m out to the side when the entrance is on the far side
 AP_LINEUP = 1500.0     # m out along an entrance's axis: the line-up point before the last stretch
-AP_END = {"planet": 600.0, "station": 25.0, "freighter": 12.0, "anomaly": 25.0, "marker": 15.0}  # AeroPak: orbitals = a landing: ease in slow, like a ship pulled into a hangar  # m/s when it lets go
+AP_END = {"planet": 200.0, "station": 25.0, "freighter": 12.0, "anomaly": 25.0, "marker": 15.0}  # AeroPak: orbitals = a landing: ease in slow, like a ship pulled into a hangar  # m/s when it lets go
 _AEROPULL = mmap.mmap(-1, 64, tagname="IronManFlightAeroPull")
 def aeropull_share(d=None, w=0.0):
     try:
@@ -1627,7 +1721,7 @@ def character_ok():
             return True
         time.sleep(0.25)
     return relocate()
-DECK_MSG = ("on a Corvette deck: Iron Man mode stays off there (the deck moves you in the ship's own frame). "
+DECK_MSG = ("on a Corvette deck: flight stays off there (the deck moves you in the ship's own frame). "
             "Step off it and double-tap Space")
 def ctl_busy(text=None):
     try:
@@ -1702,9 +1796,23 @@ class Steer:
                 self.pitch = 0.0
             self.head_known = True
             yaw_, pitch_ = stick
-            a_ = yaw_ * STEER_YAW_RATE * dt
+            # AeroPak 2026-12-08: ship-style: the turn rate eases in and out (gentler the faster you go), and the
+            # stick's up / down tips the nose (the camera no longer sets it)
+            spd_s = getattr(self, "speed", 0.0)
+            cap_s = min(STEER_YAW_RATE, turn_cap(spd_s))
+            self.yaw_rate = getattr(self, "yaw_rate", 0.0)
+            want_y = yaw_ * cap_s
+            tc_y = turn_ease(spd_s) if abs(want_y) > abs(self.yaw_rate) and want_y * self.yaw_rate >= 0 else HEAD_RATE_STOP
+            self.yaw_rate += (want_y - self.yaw_rate) * ease(dt, tc_y)
+            a_ = self.yaw_rate * dt
             self.head = unit(self.head * math.cos(a_) + np.cross(self.head, up) * math.sin(a_))
-            if view is not None and true_view:
+            if STICK_PITCH:
+                self.pitch_rate = getattr(self, "pitch_rate", 0.0)
+                want_p = pitch_ * min(STEER_PITCH_RATE, turn_cap(spd_s))
+                tc_p = turn_ease(spd_s) if abs(want_p) > abs(self.pitch_rate) and want_p * self.pitch_rate >= 0 else HEAD_RATE_STOP
+                self.pitch_rate += (want_p - self.pitch_rate) * ease(dt, tc_p)
+                self.pitch = max(-PITCH_LIMIT, min(PITCH_LIMIT, self.pitch + self.pitch_rate * dt))
+            elif view is not None and true_view:
                 # the nose follows the camera's tilt (the right stick), as in camera flight
                 d_ = float(np.clip(np.dot(view, up), -1.0, 1.0))
                 pt_ = max(-PITCH_LIMIT, min(PITCH_LIMIT, math.atan2(d_, math.sqrt(max(0.0, 1.0 - d_ * d_)))))
@@ -2019,6 +2127,8 @@ def _settings_diff(a, b):
                 out.add((sec, k))
     return out
 def _start_panel():
+    if not SET.panel.get("enabled", False):  # AeroPak: [panel] enabled = no: Suit Control never opens
+        return False
     import subprocess
     exe = Path(sys.executable)
     w = exe.with_name("pythonw.exe")
@@ -2257,6 +2367,7 @@ def main():
     boom = SonicBlast()
     caps_phys = PhysicalKey(0x20)
     pulse_since = [None]
+    ground_warp_was = [False]  # AeroPak: the warp button on a planet launches you into space
     def caps_key_down(now_):
         """AeroPak: the warp key is the game's pulse drive -- Space held (PULSE_HOLD s, so a double-tap of
         Space to stop flying never charges it), or the pad's warp button. Caps Lock is no longer used."""
@@ -2415,6 +2526,9 @@ def main():
             if now - end_since >= 1.0:
                 if on:
                     sfx("flight_off")
+                if getattr(PAD, "quit_since", None) is not None:  # AeroPak: L3+R3 held on the pad: relaunch
+                    EXIT_CODE[0] = 75
+                    print("quit from the controller (restarting)", flush=True)
                 try:
                     CTRL.publish(phase=2)
                 except Exception:
@@ -2893,7 +3007,7 @@ def main():
             elif st_ == "out":
                 if charstate.player_mode() == 4 and now - dock["t"] > 1.5:
                     dock, force_toggle = None, True
-                    print("inside the Space Anomaly: Iron Man mode back on", flush=True)
+                    print("inside the Space Anomaly: flight back on", flush=True)
                 elif now - dock["t"] > 4.0:
                     if dock["tries"] < 3:
                         keys.press("E")
@@ -3459,6 +3573,18 @@ def main():
                 if f_ is not None:
                     sp_axes = (f_, r_, u_)
                 fwd, right, cam_up = sp_axes
+                if on and now - STEER_DBG[0] > 2.0:
+                    STEER_DBG[0] = now
+                    try:
+                        print(f"steer dbg: steering {PAD.steering()} (enabled {PAD.cfg['enabled']} active {PAD.active} "
+                              f"flying {PAD.flying} steer {PAD.cfg.get('steer')}) route {ROUTE.src} lx {PAD.pad.lx:.2f} "
+                              f"ly {PAD.pad.ly:.2f} frame {'f' in SHIP_FRAME}", flush=True)
+                    except Exception as e_:
+                        print("steer dbg failed", e_, flush=True)
+                if on and PAD.steering() and ROUTE.src == "pad" and fwd is not None and cam_up is not None:
+                    fwd, right, cam_up = ship_steer_space(dt, fwd, cam_up, float(np.linalg.norm(v)))
+                else:
+                    SHIP_FRAME.clear()
                 if cam_up is not None:
                     up = cam_up
                 if player and BASE is not None:
@@ -3492,6 +3618,8 @@ def main():
                 if stk_ is not None:
                     sp_ = PAD.cfg.get("steer_speed", 1.0)
                     stk_ = (stk_[0] * sp_, stk_[1] * sp_)
+                    if precision_axes(on) is not None:
+                        stk_ = (0.0, stk_[1])  # AeroPak: precision hover: the stick strafes, it doesn't turn
                 steer.speed = float(np.linalg.norm(v)) if on else 0.0
                 fwd, right, cam_up = steer.update(dt, look, now, true_view, stick=stk_)
             if right is not None and FLIP_STRAFE:
@@ -3512,7 +3640,13 @@ def main():
                         lt_ = min(1.0, -fw)
                 except Exception:
                     pass
-            if lt_ > 0.05:
+            prec_ = (precision_axes(on) if not cruise and pull is None and ap is None and launch is None
+                     else None)
+            if prec_ is not None:
+                # AeroPak: precision hover: no thrust, and the throttle back to a hover (letting go of L2 leaves
+                # you hovering); the velocity itself is set right after the flight step
+                fw, fin_, throttle = 0.0, 0.0, 0.0
+            elif lt_ > 0.05:
                 fw = max(fw, 0.0) if PAD._val(PAD.cfg.get("throttle_up") or ()) > 0.05 else (0.0 if fw < 0 else fw)
                 v = v * math.exp(-LT_BRAKE * lt_ * dt)
                 if float(np.linalg.norm(v)) < 1.5:
@@ -3545,7 +3679,7 @@ def main():
                     SPEED = throttle_speed(throttle)
                     fw = 1.0 if throttle > 0.0 else 0.0
                 if (fin_ >= 0 and not reversing and not ab_locked and down("SHIFT") and not cruise
-                        and SET.flight["afterburner_mode"] == "hold"):
+                        and prec_ is None and SET.flight["afterburner_mode"] == "hold"):
                     # AeroPak: holding boost flies at full boost speed from any throttle (a hover included),
                     # like a ship's boost; letting go eases back to the throttle's speed
                     # (boost goes the way you're moving: climbing or descending with no forward throttle
@@ -3866,13 +4000,24 @@ def main():
                 if x_ > 0.0:
                     v = v * math.exp(-TURN_BLEED_K * x_ * dt)
             turn_dir = v / sp_tb_ if sp_tb_ > 1.0 else None
+            if prec_ is not None and fwd is not None and right is not None:
+                # AeroPak: precision hover: ease to a walking-pace velocity along the stick (and climb / descend)
+                up_p_ = cam_up if cam_up is not None else up
+                d_p_ = fwd * prec_[1] + right * prec_[0] + (up_p_ * cl if up_p_ is not None else 0.0)
+                n_p_ = float(np.linalg.norm(d_p_))
+                if n_p_ > 1.0:
+                    d_p_ = d_p_ / n_p_
+                v = v + (d_p_ * PRECISION_SPEED - v) * ease(dt, PRECISION_TC)
             if not space and now < entry_brake_until and up is not None:
                 # AeroPak: arriving from space you can be doing 1 km/s+ a kilometre up: the atmosphere bleeds
                 # the speed off and holds the dive back for a few seconds so you don't slam into the ground
                 vn_e = float(np.linalg.norm(v))
                 vmax_e = MAX_SPEED * MPS_LEVEL * ENTRY_MAX_K
                 if vn_e > vmax_e:
-                    v = v * max(vmax_e / vn_e, math.exp(-dt / ENTRY_BRAKE_TAU))
+                    # AeroPak 2026-12-08: the ship's own overspeed rule (GcSpaceshipGlobals PlanetEngine): the speed
+                    # over the top bleeds at OverspeedBrake per second, never harder than MaxOverspeedBrake m/s2
+                    dec_ = min(SHIP_MAX_OVERSPEED_BRAKE, (vn_e - vmax_e) * SHIP_OVERSPEED_BRAKE) * dt
+                    v = v * (max(vmax_e, vn_e - dec_) / vn_e)
                 vd_e = -float(np.dot(v, up))
                 if vd_e > ENTRY_DESCENT:
                     v = v + up * ((vd_e - ENTRY_DESCENT) * (1.0 - math.exp(-dt / ENTRY_LEVEL_TAU)))
@@ -3910,6 +4055,9 @@ def main():
                     except Exception:
                         pass
                 if cruise_h is not None and SHIP_FEEL:
+                    # AeroPak 2026-12-08: the pulse tapers off with the height, reaching the drop-out at the
+                    # drop-out speed: no slam
+                    cap = min(cap, CRUISE_OUT_SPEED * max(1.0, cruise_h / SHIP_PULSE_DROP) ** SHIP_TAPER_POW)
                     if cruise_h < max(CRUISE_FLOOR, SHIP_PULSE_DROP):  # AeroPak: full pulse speed, then out
                         cruise, cruise_end, cruise_out = False, now, CRUISE_OUT_ATMO
                         cruise_spd = CRUISE_OUT_SPEED
@@ -4439,6 +4587,15 @@ def main():
                     launch_c = None
             else:
                 launch_c = None
+            gw_ = bool(LAUNCH_ON and on and not space and not water and not cruise and caps_key_down(now))
+            if gw_ and not ground_warp_was[0] and launch is None and ap is None and player and up is not None:
+                launch, launch_c, landing = dict(t=now), None, False  # AeroPak: warp on a planet = straight up
+                status("warp: launching straight up into space", "speed_up")
+                try:
+                    PAD.buzz(0.9, 0.9, 0.35, now)
+                except Exception:
+                    pass
+            ground_warp_was[0] = gw_
             if launch is not None:
                 if space:
                     status("gravity tool: out of the atmosphere", "ready")
@@ -4575,7 +4732,7 @@ def main():
             if str(SET.effects.get("style", "minimal")).lower() == "minimal":
                 # AeroPak: the minimal style: only the camera easing back with speed, and a light blur
                 top_ = max(1.0, MAX_SPEED * (THRUST_FWD / 18.0 / SPACE_DRAG_THRUST if space else MPS_LEVEL))
-                speedfx.update_speed(dt, 1.6 if cruise else float(np.linalg.norm(v)) / top_, comet_w)
+                speedfx.update_speed(dt, 1.6 if cruise else float(np.linalg.norm(v)) / top_, comet_w, warp=cruise, space=bool(space))
             else:
                 speedfx.update(dt, 1.0 if dive else 0.0, 1.0 if burning else 0.0, sonic_fx, max(cruise_fx * 0.5, warp_amt_))
             if HAND_GLOW is not None:  # AeroPak: the hands glow with speed
@@ -4675,22 +4832,35 @@ def main():
             force_, supp_ = 0, 0
         if suspended:
             force_, supp_ = 0, 0x3F
+        try:
+            sc_ = bool(on and PAD.enabled and PAD.active and PAD.pad.down("LS") and not PAD.pad.down("RS")
+                       and "LS" not in str(PAD.cfg.get("afterburner") or ""))  # AeroPak: L3 boosts now
+        except Exception:
+            sc_ = False
+        if sc_ and not SCAN_PREV[0]:
+            SCAN_UNTIL[0] = now + 0.3
+        SCAN_PREV[0] = sc_
         PAD_SHARE.write(PAD, 0, force=force_, suppress=supp_, act=ROUTE.bits(now) | (xpad.PAD_ACT["fire"] if BLAST[0] else 0)
+                         | (xpad.PAD_ACT["scan"] if now < SCAN_UNTIL[0] else 0)
                          | (xpad.PAD_ACT["tagmarker"] if now < TAG_UNTIL[0] else 0))
+        boost_pose_ = bool(on and down("SHIFT") and not cruise and launch is None)  # AeroPak: L3 / flick boost = full R2
         thr_fl_ = ((8 if space else 0) | (16 if cruise else 0) | (64 if suspended else 0)
                    | (256 if on and skimming else 0)
-                   | (32 if on and (ip_charge or (down("SHIFT") and not cruise and fw > 0)) else 0)  # AeroPak: charging: lean in
-                   | (512 if on and (ap is not None or launch is not None or cruise or pull is not None
-                                      or (speed_frac > 1.05 and not landing)) else 0)
-                   | (1024 if on and ap is not None else 0))  # AeroPak: flight pose
+                   | (32 if on and ip_charge else 0)  # AeroPak: warp charging: lean in
+                   | (512 if on and launch is None and (ap is not None or cruise or pull is not None) else 0)
+                   | (4096 if on and launch is not None else 0)  # AeroPak: the warp launch off a planet: hover pose
+                   | (1024 if on and ap is not None else 0)  # AeroPak: flight pose
+                   | (2048 if on and precision_axes(on) is not None else 0))  # AeroPak: L2 precision hover: stay upright
         if on and THROTTLE_MODE:
             if reversing:
                 thr_fl_ |= 2
             elif fin_ < 0:
                 thr_fl_ |= 4
-            elif throttle > 0.0:
+            elif throttle > 0.0 or boost_pose_:
                 thr_fl_ |= 1
-        throttle_share(on, -1.0 if reversing else throttle, float(np.linalg.norm(v)) if on else 0.0, thr_fl_,
+        if boost_pose_:
+            thr_fl_ = (thr_fl_ | 1) & ~(2 | 4)  # boosting poses you exactly like R2 held all the way
+        throttle_share(on, -1.0 if reversing and not boost_pose_ else (1.0 if boost_pose_ else throttle), float(np.linalg.norm(v)) if on else 0.0, thr_fl_,
                        comet_w if on else 0.0, speed_frac if on else 0.0)
         time.sleep(0.001)
     if JETPACK_POSE:

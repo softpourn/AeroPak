@@ -207,7 +207,7 @@ def start_without_mod(msg):
         flim_paths.start_game_normally()
     input("\nPress Enter to close this window.")
 def main():
-    print("Fly Like Iron Man launcher (by DooDooDevan)\n")
+    print("AeroPak launcher\n")
     try:
         import flim_paths
         import setup_mod
@@ -237,7 +237,7 @@ def main():
         print("[dry run] would install / repair the game-side files and switch the game's mods back on if a "
               "crash turned them off (nothing is changed in a dry run)")
     elif not setup_mod.install(quiet=True):
-        print("\nThe flight script still works without the game-side files, but the pose and limb jets won't.")
+        pass
     if not DRY and not nms_running():
         try:
             import modsguard
@@ -307,7 +307,7 @@ def main():
             if _IW["err"]:
                 print("\nStill can't see your character: this launcher can't read No Man's Sky's memory.\n"
                       f"  ({_IW['err']})\n"
-                      "  Usually Windows is blocking it: close the game, then right-click 'Start Fly Like Iron Man.bat'\n"
+                      "  Usually Windows is blocking it: close the game, then right-click 'Start AeroPak.bat'\n"
                       "  and choose 'Run as administrator' (if Steam runs as administrator, the launcher must too).\n"
                       "  An antivirus can block it as well: allow this folder's runtime\\python\\python.exe.", flush=True)
             else:
@@ -349,24 +349,28 @@ def main():
         log_ = open(HERE / "flight_out.txt", "w", encoding="utf-8", errors="replace")
     except OSError:
         log_ = None
-    p = subprocess.Popen([PY, "-u", str(HERE / "flight_planet.py"), "--pose"], cwd=HERE, env=env,
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                         errors="replace", bufsize=1)
-    while True:
-        try:
-            for line in p.stdout:
-                sys.stdout.write(line)
-                sys.stdout.flush()
-                if log_ is not None:
-                    try:
-                        log_.write(line)
-                        log_.flush()
-                    except OSError:
-                        log_ = None
+    while True:  # AeroPak: exit code 75 (L3+R3 held, or Suit Control's restart) relaunches the flight script
+        p = subprocess.Popen([PY, "-u", str(HERE / "flight_planet.py"), "--pose"], cwd=HERE, env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                             errors="replace", bufsize=1)
+        while True:
+            try:
+                for line in p.stdout:
+                    sys.stdout.write(line)
+                    sys.stdout.flush()
+                    if log_ is not None:
+                        try:
+                            log_.write(line)
+                            log_.flush()
+                        except OSError:
+                            log_ = None
+                break
+            except KeyboardInterrupt:
+                continue
+        p.wait()
+        if p.returncode != 75:
             break
-        except KeyboardInterrupt:
-            continue
-    p.wait()
+        print("relaunching the flight script...", flush=True)
     if log_ is not None:
         log_.close()
 if __name__ == "__main__":

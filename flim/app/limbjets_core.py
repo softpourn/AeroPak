@@ -268,7 +268,7 @@ def _arm_in(st, i, recs):
     except Exception:
         return 1.0
 def limb_flames_on():
-    return limb_flames_mode() != "no"
+    return False  # AeroPak 2026-12-08: no hand / boot jets (gravity, not rockets); was: limb_flames_mode() != "no"
 # AeroPak: the hands' stardust: size from a faint glow at a hover to this at full boost (warp included)
 STARDUST_SIZE = (0.12, 0.7)
 STARDUST_SPEED = (0.05, 1.6)   # speed / top speed across which it grows
@@ -3400,8 +3400,8 @@ def pose(st, comp, flying):
         kd = lambda vk: 1 if _key(vk) & 0x8000 else 0
         kf, ks, kv = kd(0x57) - kd(0x53), kd(0x44) - kd(0x41), kd(0x52) - kd(0x46)
         thr_c_ = _throttle()
-        if sup is not None and thr_c_ is not None:
-            # AeroPak: in space forward / brake come from the throttle, so the left stick (sent as W / S) poses
+        if thr_c_ is not None and (sup is not None or flying):
+            # AeroPak 2026-12-08: on planets too: in flight forward / brake come from the throttle, so the left stick (sent as W / S) poses
             # you exactly like R2 / L2 (the stick took the key path, tipped over and teetered)
             kf = 1 if thr_c_[4] & THR_AHEAD else (-1 if thr_c_[4] & (THR_BRAKING | THR_REVERSING) else 0)
         if kf <= 0 and thr_c_ is not None and thr_c_[4] & (THR_CHARGE | THR_FWD_FLIGHT):
@@ -3762,8 +3762,7 @@ ARMS_FMT = "<dQI6f"
 ARMS_ON = 1
 ARMS_FLY = 2  # AeroPak: flying: the multitool gives way to the AeroPull hand (hidden, hand poses fire)
 WEAPON_SEL = 0xF74
-FIRE_POSES = {0: "repulsor", 1: "twin", 2: "wristcannon", 3: "wristlaser", 4: "charged", 5: "unibeam",
-              16: "rockets", 15: "repulsor", 11: "repulsor"}
+FIRE_POSES = {}  # AeroPak 2026-12-08: no Iron Man firing poses; was {0: "repulsor", 1: "twin", 2: "wristcannon", 3: "wristlaser", 4: "charged", 5: "unibeam",               16: "rockets", 15: "repulsor", 11: "repulsor"}
 POSE_IN, POSE_HOLD, POSE_OUT = 0.10, 0.45, 0.30
 ARM_CHAIN = {s: (f"player01_{s}_arm_ClavicleSHJnt", f"player01_{s}_arm_ShoulderSHJnt",
                  f"player01_{s}_arm_ElbowSHJnt", f"player01_{s}_arm_WristSHJnt") for s in "lr"}
@@ -4361,6 +4360,9 @@ HOVER_FORE_OUT = 0.45          # forearms a little further out (soft elbows, abo
 HOVER_HAND_OUT = 0.55          # and the hands further still, so the palms open out (about 33 deg)
 HOVER_FWD = 0.10               # forearms and hands drift slightly ahead of the body
 HOVER_PALM_OUT = 0.6           # palms forward and turned outward
+ARMS_TUCK_ONLY = True          # AeroPak 2026-12-08: arms keep the game's jetpack pose, and only pull in to the sides with speed
+ARM_TUCK_SPEED = (60.0, 400.0)  # m/s: the pull-in starts / is complete
+LEVEL_HEAD = False             # AeroPak 2026-12-08: off: it bent the head ~58 deg; the head stays as the game poses it
 def _rigid_arms(st, dt):
     """AeroPak: flight poses by speed. Hovering: arms down and out, palms forward and open (the guiding pose).
     Faster: the arms ease back into the flight pose, then pin along the sides; legs straighten, toes point.
@@ -4420,7 +4422,7 @@ def _rigid_arms(st, dt):
                     back_ = _scale(bk_, sg_)
     except Exception:
         back_ = None
-    if bw > 0.5:  # air brake: arms and legs spread out as you slow down
+    if bw > 0.5 and not ARMS_TUCK_ONLY:  # air brake: arms and legs spread out as you slow down
         eb = bw * bw * (3 - 2 * bw)
         for sd in "lr":
             o_, no_ = _side_out(hl, hr, down, sd)
@@ -4436,6 +4438,10 @@ def _rigid_arms(st, dt):
         return k_ * k_ * (3 - 2 * k_)
     k_fly = sm_(ps, *POSE_HOVER_TO)
     k_pin = sm_(ps, *POSE_PIN)
+    tuck_ = 1.0
+    if ARMS_TUCK_ONLY:  # AeroPak 2026-12-08: no posed arms: the game's jetpack animation, pulled in with speed
+        k_fly, k_pin, bw = 1.0, 1.0, 0.0
+        tuck_ = sm_(ps, *ARM_TUCK_SPEED)
     front_ = _scale(back_, -1.0) if back_ is not None else None
     ap_d, ap_t = _aeropull_dir()
     apw = getattr(st, "ap_arm_w", 0.0)
@@ -4466,12 +4472,12 @@ def _rigid_arms(st, dt):
         fi_ = _slerp_dir(_slerp_dir(g_h, u_f, k_fly), u_p, k_pin)
         palm_d = _slerp_dir(_slerp_dir(p_h, p_f, k_fly), p_p, k_pin)
         ad_ = getattr(st, "ap_arm_d", None)
-        if sd == "r" and apw > 0.0 and ad_ is not None:
+        if sd == "r" and apw > 0.0 and ad_ is not None and not ARMS_TUCK_ONLY:
             sm_a = apw * apw * (3 - 2 * apw)
             fu_ = _slerp_dir(ad_, _scale(down, -1.0), 0.55)  # fingers tipped up: an open, stopping hand
             u_, fo_ = _slerp_dir(u_, ad_, sm_a), _slerp_dir(fo_, ad_, sm_a)
             fi_, palm_d = _slerp_dir(fi_, fu_, sm_a), _slerp_dir(palm_d, ad_, sm_a)
-        _solve_arm(st, hs[sd], (u_, fo_, fi_, palm_d), e * POSE_ARMS_W * (1.0 - bw))
+        _solve_arm(st, hs[sd], (u_, fo_, fi_, palm_d), e * POSE_ARMS_W * (1.0 - bw) * tuck_)
     _rigid_legs(st, C, hl, hr, down, e * sm_(ps, RIGID_SPEED[0], RIGID_SPEED[1]))
     _cape_dump(st)
     if CAPE_TIGHT_ON:
@@ -4484,6 +4490,9 @@ HEAD_BEND = 65.0  # degrees the neck and head may bend back from the spine to lo
 def _level_head(st, dt):
     """AeroPak: the face looks at the horizon at every speed (the head's up toward the sky, as far as a neck
     bends); it looks up only while you climb away from a planet."""
+    if not LEVEL_HEAD:
+        st.head_w = 0.0
+        return
     flying = getattr(st, "want", False) or _flag.get("want")
     rise = getattr(st, "head_rise", 0.0)
     a_ = min(1.0, max(0.0, (rise - HEAD_RISE[0]) / (HEAD_RISE[1] - HEAD_RISE[0])))
@@ -4622,7 +4631,7 @@ def _point_joint(st, j, PW, child, tdir, w):
 SPACE_EXTRA_TC = 0.25  # AeroPak: s, smoothing of the stock animation's extra bend correction
 SPACE_P_TC = 0.3     # AeroPak: s, the space lean's glide toward its target (was 0.7)
 SPACE_P_RATE = 120.0  # deg/s at most (was 35: 80 deg took 2.3 s, so you sped off upright)
-HOVER_FACE_CAM = (-20.0, 70.0)  # AeroPak: deg the space hover may lean back / in to stand upright on screen (None = off)
+HOVER_FACE_CAM = None  # AeroPak 2026-12-08: off: it leaned the space hover back up to 70 deg toward the camera (needed the head guard, which rocked); was (-20.0, 70.0); AeroPak: deg the space hover may lean back / in to stand upright on screen (None = off)
 LEAN_DIAG = True  # AeroPak: log the lean's parts (on to chase a teeter)
 BRAKE_PITCH_MAX = 72.0  # AeroPak: the most you lean forward while braking (90 = flat; above = head down)
 TURN_ARM_ACC = 25.0     # sideways acceleration (m/s^2) at which the inside arm is fully out in a turn
@@ -5447,7 +5456,7 @@ def _map_export(st):
 # body is one straight line and the whole body takes the lean (max 88 deg: the head is never below the feet),
 # instead of tilting the root 52 deg less (that left the legs hanging and the torso folded: a jackknife).
 SPACE_UNFOLD = False
-HEAD_GUARD = True
+HEAD_GUARD = False  # AeroPak 2026-12-08: off: it grabbed lean back and let go in a loop (the rocking in the flight logs)
 HOVER_TRIM = True
 HOVER_TRIM_TARGET = 0.0  # deg: the drawn hips->head line at a space hover (0 = upright as you see it)
 HOVER_TRIM_GAIN = 1.4    # 1/s (~0.7 s to settle; slow, so it can't rock)
@@ -5765,8 +5774,265 @@ def _graphics_after(st, player, set_node):
         st.xs_S = st.xs_S2 = None
     if not _finite(out):
         return
+    if SPINE_ALIGN:
+        try:
+            _spine_align(st, out)
+        except Exception as e_:
+            if "spine_align" not in st.errors:
+                st.errors.add("spine_align")
+                log.info(f"spine align failed {e_!r}")
+    if UPRIGHT_LIMIT:
+        _upright_clamp(st, out, up)
+    if not _finite(out):
+        return
     st.drawn_prev = list(out)
     _set_local(h, ctypes.addressof(out))
     st.last_out = list(F16.from_address(m))
     st.drawn_t = time.perf_counter()
 _ensure_reader()
+
+# AeroPak 2026-12-08: the hip-axis rule, applied last, every frame, after everything else has moved the body: the
+# hips -> head line never tips more than UPRIGHT_MAX from upright, so the head never goes below the hips and the feet
+# never above them.
+UPRIGHT_LIMIT = True
+UPRIGHT_MAX = 88.0  # deg from upright (90 = lying flat: horizontal flight is still allowed)
+def _upright_clamp(st, out, up):
+    B, bn = _norm(list(out[4:7]))
+    U, un = _norm(list(up))
+    if bn < 1e-3 or un < 0.5:
+        return
+    ang = math.degrees(math.acos(max(-1.0, min(1.0, _dot(B, U)))))
+    if ang <= UPRIGHT_MAX:
+        return
+    k, kn = _norm(_cross(B, U))
+    if kn < 1e-6:
+        k, kn = _norm(list(out[0:3]))
+        if kn < 1e-6:
+            return
+    e = math.radians(ang - UPRIGHT_MAX)
+    c, s_ = math.cos(e), math.sin(e)
+    piv = _scale(list(out[4:7]), PIVOT * _body_fit(st)[0])
+    for r in range(3):
+        out[r * 4:r * 4 + 3] = _rot(list(out[r * 4:r * 4 + 3]), k, c, s_)
+    rp = _rot(piv, k, c, s_)
+    for i in range(3):
+        out[12 + i] += piv[i] - rp[i]
+    now = time.perf_counter()
+    st.upright_hits = getattr(st, "upright_hits", 0) + 1
+    if now - getattr(st, "upright_log_t", 0.0) > 2.0:
+        st.upright_log_t = now
+        log.info(f"upright clamp: body asked for {ang:.0f} deg from upright, held at {UPRIGHT_MAX:.0f} ({st.upright_hits} frames)")
+# ---- restored 2026-12-08: the ship heads-up / ship identification hooks (lost when the pose code was reset to the repo) ----
+# AeroPak 2026-12-07: the ship's heads-up in suit flight (space): the planet panel (name, mapped, distance and
+# arrival, type, resources) and its markers / tagging, as the ship shows them. The suit's HUD draws the ship HUD's
+# heads-up after its own while you fly in space. cGcHUDManager holds both: the player HUD at +0xA0, the ship HUD
+# at +0xED570 (NMS.py); the ship HUD's own `this` (seen while you sit in the ship) is checked against that.
+SHIP_HUD_IN_FLIGHT = False  # superseded by SHIP_ID_IN_FLIGHT
+HUDMGR_PLAYER_HUD, HUDMGR_SHIP_HUD = 0xA0, 0xED570
+RVA_SHIP_HUD_RENDER = O.VALUES.get("cGcShipHUD.RenderHeadsUp") or 0x9F4060  # build 187408, pattern-checked
+_SHIP_HUD_HEAD = bytes.fromhex("40 55 56 41 55 48 8D AC 24")
+def _addr(p):
+    return ctypes.cast(p, c_void_p).value or 0 if not isinstance(p, int) else p
+def ship_hud_render_before(st, this):
+    ship_id_in(st)
+    this = _addr(this)
+    st.ship_hud_calls = getattr(st, "ship_hud_calls", 0) + 1
+    if this and getattr(st, "ship_hud_seen", None) != this:
+        st.ship_hud_seen = this
+        ph_ = getattr(st, "player_hud_seen", None)
+        log.info(f"ship HUD at {this:#x}" + (f" (player HUD + {this - ph_:#x})" if ph_ else ""))
+def player_hud_render_after(st, this):
+    this = _addr(this)
+    st.player_hud_calls = getattr(st, "player_hud_calls", 0) + 1
+    if st.player_hud_calls in (600, 6000):
+        log.info(f"HUD draws: player {st.player_hud_calls}, ship {getattr(st, 'ship_hud_calls', 0)}")
+    if not this:
+        return
+    if getattr(st, "player_hud_seen", None) != this:
+        st.player_hud_seen = this
+        log.info(f"player HUD at {this:#x}")
+    if not SHIP_HUD_IN_FLIGHT:
+        return
+    # AeroPak: when the AeroPull multitool is equipped (flying, multitool in hand: it's AeroPull while you fly),
+    # the way you scan planets and pull toward them (user 2026-12-07)
+    w_obj_, fl_ = _arms_state()
+    if not (w_obj_ and fl_ & ARMS_FLY):
+        return
+    fn_ = getattr(st, "ship_hud_fn", None)
+    if fn_ is None:
+        a_ = BASE + RVA_SHIP_HUD_RENDER
+        if ctypes.string_at(a_, len(_SHIP_HUD_HEAD)) != _SHIP_HUD_HEAD:
+            st.ship_hud_fn = False
+            log.info("the ship HUD's heads-up isn't where expected: no ship scanner in flight")
+            return
+        fn_ = st.ship_hud_fn = CFUNCTYPE(None, c_void_p)(a_)
+    if fn_ is False:
+        return
+    sh_ = getattr(st, "ship_hud_seen", None) or (this - HUDMGR_PLAYER_HUD + HUDMGR_SHIP_HUD)
+    if not getattr(st, "ship_hud_logged", False):
+        st.ship_hud_logged = True
+        log.info(f"ship heads-up in flight: drawing the ship HUD at {sh_:#x}")
+    fn_(sh_)
+# AeroPak 2026-12-07: diag for the ship HUD's planet pick (cGcShipHUD update @0x9E4800): which of its gates says
+# "not in the ship" in suit flight. Logged on change.
+SHIP_PICK_DIAG = False
+RVA_APP = 0x6F76958            # the global the update reads (rip-relative at 0x9E4822), build 187408
+RVA_SHIP_OF = 0x14B5EF0        # (app + 0x72CE90) -> the player's ship object
+RVA_SHIP_GATE = 0x17A5490      # (ship) -> true: the planet pick is skipped
+RVA_PILOT_MODE = 0x80A6B0      # (app + 0x72BE50) -> bool
+def _ship_pick_diag(st):
+    if not SHIP_PICK_DIAG:
+        return
+    now = time.perf_counter()
+    if now < getattr(st, "spd_next", 0.0):
+        return
+    st.spd_next = now + 0.25
+    fns = getattr(st, "spd_fns", None)
+    if fns is None:
+        fns = st.spd_fns = (CFUNCTYPE(c_uint64, c_uint64)(BASE + RVA_SHIP_OF),
+                            CFUNCTYPE(c_bool, c_uint64)(BASE + RVA_SHIP_GATE),
+                            CFUNCTYPE(c_bool, c_uint64)(BASE + RVA_PILOT_MODE))
+    app = c_uint64.from_address(BASE + RVA_APP).value
+    if not app:
+        return
+    ship = fns[0](app + 0x72CE90)
+    gate = bool(fns[1](ship)) if ship else None
+    pm_ = bool(fns[2](app + 0x72BE50))
+    thr_ = _throttle()
+    fly_ = bool(thr_ and thr_[4] & THR_FLYING)
+    row = (bool(ship), gate, pm_, fly_)
+    if row != getattr(st, "spd_last", None):
+        st.spd_last = row
+        log.info(f"ship pick: ship {'yes' if ship else 'no'} gate(skip) {gate} pilot-mode {pm_} suit-flying {fly_}")
+# AeroPak 2026-12-07: the ship's planet ID and tagging in flight. The ship HUD's update and its heads-up both start
+# from "the ship you're piloting" (app + 0x72CE90, handle at +0x168: 0 on foot) and do nothing without one. With the
+# AeroPull multitool equipped in flight, that handle holds your own ship (remembered from when you last sat in it)
+# for the moment those two run, and is put back to 0 straight after: nothing else sees you as in the ship.
+SHIP_ID_IN_FLIGHT = True  # AeroPak 2026-12-08: on; the 12-07 crash (multitool coming out) is guarded: no swap within SHIP_ID_SETTLE s of any arms change
+SHIP_ID_SETTLE = 1.5
+CUR_SHIP_OFF = 0x72CE90 + 0x168
+_SHIP_HANDLE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ship_handle.txt")
+def _cur_ship_addr():
+    app = c_uint64.from_address(BASE + RVA_APP).value
+    return app + CUR_SHIP_OFF if app else 0
+def _ship_handle_learn(st):
+    a = _cur_ship_addr()
+    if not a or getattr(st, "ship_swapped", False):
+        return
+    h = c_uint64.from_address(a).value
+    if h and h != getattr(st, "ship_handle", None):
+        st.ship_handle = h
+        try:
+            with open(_SHIP_HANDLE_FILE, "w") as f_:
+                f_.write(f"{h:#x}")
+        except OSError:
+            pass
+        log.info(f"your ship's handle {h:#x} (for the planet ID in flight)")
+def ship_id_in(st):
+    st.ship_swapped = False
+    if not SHIP_ID_IN_FLIGHT:
+        return
+    a = _cur_ship_addr()
+    if not a:
+        return
+    if c_uint64.from_address(a).value:  # really in the ship: learn it, change nothing
+        _ship_handle_learn(st)
+        return
+    w_obj_, fl_ = _arms_state()
+    now_ = time.perf_counter()
+    key_ = (w_obj_, fl_)
+    if key_ != getattr(st, "ship_id_arms", None):
+        st.ship_id_arms, st.ship_id_arms_t = key_, now_  # the arms just changed (weapon coming out / away): wait
+    if now_ - getattr(st, "ship_id_arms_t", now_) < SHIP_ID_SETTLE:
+        return
+    if not (w_obj_ and fl_ & ARMS_FLY):
+        return
+    h = getattr(st, "ship_handle", None)
+    if h is None:
+        try:
+            h = st.ship_handle = int(open(_SHIP_HANDLE_FILE).read().strip(), 16)
+        except Exception:
+            h = st.ship_handle = 0
+    if not h:
+        if not getattr(st, "ship_id_said", False):
+            st.ship_id_said = True
+            log.info("planet ID in flight: sit in your ship once so it's known")
+        return
+    c_uint64.from_address(a).value = h
+    st.ship_swapped = True
+    fns = getattr(st, "spd_fns", None)
+    if fns is None:
+        fns = st.spd_fns = (CFUNCTYPE(c_uint64, c_uint64)(BASE + RVA_SHIP_OF),
+                            CFUNCTYPE(c_bool, c_uint64)(BASE + RVA_SHIP_GATE),
+                            CFUNCTYPE(c_bool, c_uint64)(BASE + RVA_PILOT_MODE))
+    if not fns[0](a - 0x168):  # stale handle (the ship was replaced): forget it
+        c_uint64.from_address(a).value = 0
+        st.ship_swapped = False
+        st.ship_handle = 0
+        log.info("planet ID in flight: your ship's handle went stale: sit in it once more")
+        return
+    if not getattr(st, "ship_id_on_said", False):
+        st.ship_id_on_said = True
+        log.info("planet ID in flight: on (AeroPull equipped)")
+def ship_id_out(st):
+    if getattr(st, "ship_swapped", False):
+        a = _cur_ship_addr()
+        if a:
+            c_uint64.from_address(a).value = 0
+        st.ship_swapped = False
+
+# AeroPak 2026-12-08: the skeleton's own lean. In flight the game plays jetpack clips whose hips -> chest line leans up
+# to ~87 deg from the body (skydive / jetpack-on in space), so with the body drawn upright he lay back (measured: root
+# 5 deg, spine 72 deg back at a hover). Every frame: the spine's direction in the body's own frame (from the last
+# drawn frame, smoothed), and the body turned so that line points along the body's intended up (row 1 of out).
+SPINE_ALIGN = False  # off: it fed back on itself (body turned 116 deg)
+SPINE_ALIGN_EASE = 0.12  # s smoothing of the measured spine lean
+def _spine_align(st, out):
+    prev = getattr(st, "drawn_prev", None)
+    ch = _chest(st)
+    hips = getattr(st, "hip_h", None)
+    if not prev or not ch or not hips or not all(_node_matrix(h_) for h_ in hips):
+        f_, _ = find_by_walk(player_root(getattr(st, "component", None)), list(HIP_JOINTS))
+        hips = st.hip_h = [f_.get(n) for n in HIP_JOINTS] if all(f_.get(n) for n in HIP_JOINTS) else None
+        if not prev or not ch or not hips:
+            return
+    C = _abs_pos(ch)
+    hl, hr = _abs_pos(hips[0]), _abs_pos(hips[1])
+    sw, n_ = _norm([C[i] - (hl[i] + hr[i]) * 0.5 for i in range(3)])
+    if n_ < 0.05 or not _finite(sw):
+        return
+    R0, U0, F0 = _norm(list(prev[0:3]))[0], _norm(list(prev[4:7]))[0], _norm(list(prev[8:11]))[0]
+    loc = [_dot(sw, R0), _dot(sw, U0), _dot(sw, F0)]
+    now = time.perf_counter()
+    dt = min(0.1, max(0.0, now - getattr(st, "sa_t", now)))
+    st.sa_t = now
+    sl = getattr(st, "sa_loc", None)
+    if sl is None or not _finite(sl):
+        sl = loc
+    else:
+        k = 1.0 - math.exp(-dt / SPINE_ALIGN_EASE) if dt > 0 else 1.0
+        sl = [sl[i] + (loc[i] - sl[i]) * k for i in range(3)]
+    sl = _norm(sl)[0]
+    st.sa_loc = sl
+    R, U, F = list(out[0:3]), list(out[4:7]), list(out[8:11])
+    s_cur, _ = _norm([sl[0] * R[i] + sl[1] * U[i] + sl[2] * F[i] for i in range(3)])
+    tgt, tn = _norm(U)
+    if tn < 1e-3:
+        return
+    c = max(-1.0, min(1.0, _dot(s_cur, tgt)))
+    ang = math.acos(c)
+    if ang < math.radians(1.0):
+        return
+    k, kn = _norm(_cross(s_cur, tgt))
+    if kn < 1e-6:
+        return
+    cc, ss = math.cos(ang), math.sin(ang)
+    piv = _scale(list(out[4:7]), PIVOT * _body_fit(st)[0])
+    for r in range(3):
+        out[r * 4:r * 4 + 3] = _rot(list(out[r * 4:r * 4 + 3]), k, cc, ss)
+    rp = _rot(piv, k, cc, ss)
+    for i in range(3):
+        out[12 + i] += piv[i] - rp[i]
+    if now - getattr(st, "sa_log_t", 0.0) > 3.0:
+        st.sa_log_t = now
+        log.info(f"spine align: the animation leaned the spine {math.degrees(ang):.0f} deg off the body's up: turned back")

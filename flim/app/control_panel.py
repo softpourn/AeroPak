@@ -16,7 +16,7 @@ APP = Path(__file__).resolve().parent
 if str(APP) not in sys.path:
     sys.path.insert(0, str(APP))
 LOG = Path(os.environ.get("SUIT_CONTROL_LOG") or APP / "panel_log.txt")
-TITLE = "Fly Like Iron Man - Suit Control"
+TITLE = "AeroPak - Suit Control"
 AUTHOR = "DooDooDevan"
 def log(msg):
     try:
@@ -1075,7 +1075,7 @@ class DemoWorld(World):
         self.scenario = scenario
         self.t0 = time.perf_counter()
         for line in ("suit online: double-tap Space to fly", "flight on", "afterburner", "sonic boom: 3 blasts",
-                     "hard brake", "super-hero landing", "flight off"):
+                     "hard brake", "landing", "flight off"):
             self.server.log(line)
     def start(self):
         pass
@@ -1953,7 +1953,7 @@ class App:
         return [time.strftime("%H:%M:%S", time.localtime(wall - (now - t))) + "  " + txt for _, t, txt in got]
     def diagnostics(self):
         st, p = self.st, self.probe
-        out = [f"Fly Like Iron Man - Suit Control diagnostics, {time.strftime('%Y-%m-%d %H:%M:%S')}",
+        out = [f"AeroPak - Suit Control diagnostics, {time.strftime('%Y-%m-%d %H:%M:%S')}",
                f"version: {self.version()}   python {sys.version.split()[0]}   windows {sys.getwindowsversion().build}"
                f"   scale {pw.SCALE:.2f}   demo {self.demo}",
                f"game: {'running, pid ' + str(p.get('nms_pid')) if p.get('nms_pid') else 'not running'}"
@@ -2034,7 +2034,7 @@ class App:
             made.append(png)
         return made
 def parse_args(argv=None):
-    ap = argparse.ArgumentParser(description="Suit Control: Fly Like Iron Man's settings and control window")
+    ap = argparse.ArgumentParser(description="Suit Control: AeroPak's settings and control window")
     ap.add_argument("--warm", action="store_true", help="start hidden (F7 in the game shows it)")
     ap.add_argument("--demo", action="store_true", help="a made-up suit; never touches the real one")
     ap.add_argument("--scenario", default=None, choices=DemoWorld.SCENARIOS, help="--demo: which state")
@@ -2081,7 +2081,7 @@ def main(argv=None):
                     log("hand-over: " + traceback.format_exc(limit=2))
             return 0
     try:
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("DooDooDevan.FlyLikeIronMan.SuitControl")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AeroPak.SuitControl")
     except Exception:
         pass
     pw.dpi_aware()

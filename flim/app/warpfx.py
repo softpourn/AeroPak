@@ -529,7 +529,7 @@ class BlurFX:
         up = Image.frombuffer("RGBa", (w2, h2), out, "raw", "RGBa", 0, 1).resize((sw, sh), Image.BILINEAR, box=box)
         return np.asarray(up).view(np.uint32).reshape(sh, sw)
 def blur_loop(state):
-    lay = Layer("Iron Man Warp Blur")
+    lay = Layer("AeroPak Warp Blur")
     grab = Grabber(state)
     grab.start()
     fx = BlurFX()
@@ -840,7 +840,7 @@ class Streaks:
                     np.maximum(a[ya:yb], sa[ya - y0:yb - y0], out=a[ya:yb])
         return a
 def streak_loop(state):
-    lay = Layer("Iron Man Warp Streaks")
+    lay = Layer("AeroPak Warp Streaks")
     state.streak_hwnd = lay.hwnd
     fx = Streaks()
     last = time.perf_counter()
@@ -871,7 +871,7 @@ def streak_loop(state):
     lay.hide()
 GLOW_WORK, GLOW_FPS = 4, 15
 def glow_loop(state):
-    lay = Layer("Iron Man Cruise Glow", GLOW_WORK)
+    lay = Layer("AeroPak Cruise Glow", GLOW_WORK)
     fx = Streaks()
     last = time.perf_counter()
     while not state.stop:
