@@ -203,12 +203,12 @@ PAD_DEFAULTS = dict(
     fly_toggle="none", # AeroPak: no double-tap: hold Square to take off and land
     fly_hold="X",      # AeroPak: double-tap Square to take off / land
     aeropull="A",      # AeroPak: Cross = AeroPull (beacon, then pull) on a noncombatant, the blaster otherwise
-    climb="none",      # AeroPak: no up / down in flight (Triangle and Circle are warp and boost; the d-pad
-    descend="none",    # is the game's)
+    climb="X",      # AeroPak: no up / down in flight (Triangle and Circle are warp and boost; the d-pad
+    descend="B",    # is the game's)
     roll_left="LB",
     roll_right="RB",
-    afterburner="LS",  # AeroPak: hold L3 to boost
-    boost_alt="B",     # AeroPak: ... or hold Circle
+    afterburner="LS",  # AeroPak 2026-12-08: boost = press the left stick in, or double-flick it forward
+    boost_alt="none",  # AeroPak 2026-12-08: Circle descends now
     faster="RIGHT",
     slower="LEFT",
     sonic_boom="LB+RB",  # AeroPak: the warp, like the game's pulse drive (L1 + R1 held)
@@ -407,6 +407,9 @@ class FlightPad:
                     self.tap_last = now
             if b in BUTTONS and self.pad.released(b):
                 self.tap_rel = now
+        if flying and c.get("steer"):
+            # AeroPak 2026-12-08: ship steering: the stick only aims; it presses no move keys and its flicks do nothing
+            self.move = {k_: False for k_ in self.move}
         up_ = self.move["forward"]
         if up_ and not self._fwd_prev:
             if now - self._flick_t < max(FLICK_WINDOW, c["double_tap_window"]):
@@ -461,7 +464,7 @@ class FlightPad:
             fw = kb_fw
         elif thr_:
             fw = thr_  # AeroPak: R2 / L2 thrust and brake, analog
-        elif p.ly:
+        elif p.ly and not self.steering():  # AeroPak: ship steering: the stick aims, R2 is the only thrust
             fw = self._curve(p.ly)
         rb_ = (self._val(self.cfg["roll_right"]) - self._val(self.cfg["roll_left"])) if self.flying else 0.0
         if self.flying and rb_ and self._val(self.cfg["roll_right"]) > 0.5 and self._val(self.cfg["roll_left"]) > 0.5:
@@ -487,7 +490,7 @@ class FlightPad:
         if not self.steering():
             return 0.0, 0.0
         p = self.pad
-        return self._curve(p.lx), 0.0  # AeroPak: sideways turns; up / down is the throttle, the camera tilts the nose
+        return self._curve(p.lx), -self._curve(p.ly)  # AeroPak 2026-12-08: ship style: stick up = nose down
     def card(self):
         c = self.cfg
         n = lambda k: "+".join(c[k]) or "-"
@@ -529,7 +532,7 @@ class FlightPad:
         except Exception:
             pass
 PAD_SHM_NAME, PAD_SHM_SIZE, PAD_SHM_FMT = "IronManFlightPad", 64, "<dIIiffffIII"
-PAD_ACT = dict(jump=1, reload=2, swap_weapon=4, fire=8, tagmarker=16)  # AeroPak: fire = the blaster on Cross
+PAD_ACT = dict(jump=1, reload=2, swap_weapon=4, fire=8, tagmarker=16, scan=32)  # AeroPak: scan = L3 in flight  # AeroPak: fire = the blaster on Cross
 PAD_VKS = (0x57, 0x41, 0x53, 0x44, 0x52, 0x46, 0x10, 0x11, 0x20)
 class PadShare:
     def __init__(self):

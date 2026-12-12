@@ -1611,7 +1611,7 @@ POSE_TILT = True
 FWD_MAX, FWD_SPEED = 88.0, 6.0  # AeroPak: nearly flat in flight (was 82, 11)
 BACK_MAX, BACK_SPEED = 25.0, 8.0
 SIDE_MAX, SIDE_SPEED = 32.0, 9.0
-VERT_MAX, VERT_SPEED = 32.0, 9.0
+VERT_MAX, VERT_SPEED = 0.0, 9.0  # AeroPak 2026-12-08: no lean from vertical speed (the take-off pop leaned you back; was 32)
 BANK_MAX, BANK_RATE = 45.0, 1.4
 TILT_LIMIT = 86.0
 TURN_ROLL_MAX = 78.0
@@ -1676,7 +1676,7 @@ COUNTER_MAX = 22.0
 FLY_BLEND_Y = 2.2
 BACK_BLEND_Y = -1.0
 IDLE_Y = -2.15
-IDLE_PITCH = -6.0
+IDLE_PITCH = 0.0  # AeroPak 2026-12-08: upright hover (was -6, a lean back)
 IDLE_SWAY = (1.6, 0.21, 1.2, 0.13)
 WATER_SWAY_FADE = 0.6
 NEAR_READY = (8.0, 4.0)
@@ -2679,6 +2679,11 @@ SPACE_LEAN_SP = (15.0, 220.0)   # m/s forward where the lean starts, and where i
 SPACE_LEAN_EASE = 0.3           # s: the forward speed it reads lags your real speed (was 0.8: you sped off upright)
 SPACE_LEAN_TC = 0.3             # s: the lean's own critically damped ease on top (was 0.6)
 SPACE_LEAN_THR = (0.05, 0.6)    # AeroPak: throttle where the lean starts / is full: it leans as you thrust
+LEAN_BY_SPEED = True
+R2_LEAN_LEAD = 70.0            # m/s of lean R2 gives ahead of your speed (full trigger)
+BOOST_LEAN_EXTRA = 3.0   # deg further forward boosting
+WARP_LEAN_EXTRA = 6.0    # deg further forward in warp (the pulse drive)
+LEAN_EXTRA_EASE = 0.5    # s
 SPACE_LEAN_MAX = 65.0           # deg from upright at full speed (was 80 = the head guard's limit: it rocked)
 PARAMS = 0x8C0
 F16 = ctypes.c_float * 16
@@ -2747,6 +2752,7 @@ def _cam_frame():
     return (look, u) if n > 0.5 and _finite(u) else None
 EXIT_EASE = 0.6
 SPACE_GAME_POSE = False
+FACE_FLIGHT_HEADING = True
 SPACE_BLEND_IN = 2.5
 SPACE_BLEND_OUT = 0.6
 SPACE_FRAME_TIME = 0.10
@@ -3128,6 +3134,12 @@ def pose(st, comp, flying):
         lk_h = look
         if sup is not None:
             cf_ = _cam_frame()
+            sv_h = _steer() if FACE_FLIGHT_HEADING else None
+            if sv_h is not None and sv_h[0] is not None and sv_h[2] is not None and _finite(sv_h[0]) and _finite(sv_h[2]):
+                # AeroPak 2026-12-08: face the flight heading (the left stick's, ship style), not the camera: the right
+                # stick only looks around. Without pad steering the heading is the camera's, as before.
+                cf_ = (list(sv_h[0]), list(sv_h[2]))
+                look = list(sv_h[0])
             if cf_:
                 lk_h = _norm(_add(cf_[0], _scale(cf_[1], -_dot(cf_[0], up))))[0]
         _view_heading(st, lk_h, up, head, now, dt, vstat)
@@ -3330,9 +3342,19 @@ def pose(st, comp, flying):
             st.sp_vf = vfs_
             thr_f_ = _throttle()
             ff_ = thr_f_ is not None and bool(thr_f_[4] & THR_FWD_FLIGHT)  # AeroPak: pulled / warping / boosting
-            tgt_ = 1.0 if ff_ else _smoothstep(vfs_, *SPACE_LEAN_SP)
-            if thr_f_ is not None and thr_f_[0] > 0.0 and not thr_f_[4] & THR_BRAKING:
-                tgt_ = max(tgt_, _smoothstep(thr_f_[0], *SPACE_LEAN_THR))  # AeroPak: no engine lag: lean as you thrust
+            if LEAN_BY_SPEED:
+                # AeroPak 2026-12-08: the lean follows your speed only, however you got there (stick, R2, boost,
+                # warp): the stick can't tip you further than that speed's lean
+                tgt_ = _smoothstep(vfs_, *SPACE_LEAN_SP)
+                rt_ = float(_pad_read()[4] or 0.0)
+                if rt_ > 0.05 and not (thr_f_ is not None and thr_f_[4] & THR_BRAKING):
+                    # AeroPak 2026-12-08: R2 starts the lean before the speed builds: lean as if already
+                    # R2_LEAN_LEAD m/s faster (still never past the full-speed lean)
+                    tgt_ = max(tgt_, _smoothstep(vfs_ + rt_ * R2_LEAN_LEAD, *SPACE_LEAN_SP))
+            else:
+                tgt_ = 1.0 if ff_ else _smoothstep(vfs_, *SPACE_LEAN_SP)
+                if thr_f_ is not None and thr_f_[0] > 0.0 and not thr_f_[4] & THR_BRAKING:
+                    tgt_ = max(tgt_, _smoothstep(thr_f_[0], *SPACE_LEAN_THR))  # AeroPak: no engine lag: lean as you thrust
             x_, v_ = _cd(getattr(st, "sp_fly", 0.0), getattr(st, "sp_fly_v", 0.0), tgt_, SPACE_LEAN_TC, dt)
             st.sp_fly, st.sp_fly_v = min(1.0, max(0.0, x_)), v_
         else:
@@ -3442,6 +3464,11 @@ def pose(st, comp, flying):
             else:
                 P = -VERT_MAX * 0.5 * math.tanh(vu / VERT_SPEED) + IDLE_PITCH * (1.0 - getattr(st, "arms", 0.0))
             P += (SPACE_LEAN_MAX - P) * getattr(st, "sp_fly", 0.0)
+            thr_x_ = _throttle()  # AeroPak 2026-12-08: a little further forward boosting, a little more in warp
+            fl_x_ = thr_x_[4] if thr_x_ is not None else 0
+            ex_t_ = WARP_LEAN_EXTRA if fl_x_ & 16 else (BOOST_LEAN_EXTRA if fl_x_ & THR_FWD_FLIGHT else 0.0)
+            st.lean_extra = getattr(st, "lean_extra", 0.0) + (ex_t_ - getattr(st, "lean_extra", 0.0)) * (1.0 - math.exp(-dt / LEAN_EXTRA_EASE))
+            P += st.lean_extra
         elif kf > 0:
             P = INPUT_FWD + (FWD_MAX - INPUT_FWD) * math.tanh(math.hypot(hs, min(vu, 0.0)) / FWD_SPEED)
             P = _quarter_lean(P, getattr(st, "q_w", 0.0), getattr(st, "q_x", 0.0))
@@ -3451,7 +3478,11 @@ def pose(st, comp, flying):
             # AeroPak: braking keeps the flight position, easing into a relaxed hover only as you get slow
             P = min(getattr(st, "fly_P", FWD_MAX), FWD_MAX) * math.tanh(vf / FWD_SPEED)
         elif kf < 0:
-            P = -BACK_MAX * (0.6 + 0.4 * math.tanh(max(-vf, 0.0) / BACK_SPEED))
+            thr_k_ = _throttle()
+            if thr_k_ is not None and thr_k_[4] & THR_BRAKING and not thr_k_[4] & THR_REVERSING:
+                P = 0.0  # AeroPak 2026-12-08: L2 = the air brake / slow hover: the upright hover pose, no lean back
+            else:
+                P = -BACK_MAX * (0.6 + 0.4 * math.tanh(max(-vf, 0.0) / BACK_SPEED))
         elif ks:
             P = STRAFE_PITCH
         elif kv > 0:

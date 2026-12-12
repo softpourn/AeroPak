@@ -106,7 +106,7 @@ SHIP_BOOST_TIME = {"planet": (2.8, 1.5), "space": (4.5, 3.0)}
 _SHIP_SHED = [0.0]      # m/s^2 the extra speed sheds at, set when it starts (0 = not shedding)
 # AeroPak: the ship's speeds (measured 2026-12-07), m/s: (full thrust, boost top). These replace the
 # [planet] / [space] top_speed and boost settings while SHIP_FEEL is on.
-SHIP_SPEEDS = {"planet": (200.0, 1390.0), "space": (300.0, 3700.0)}
+SHIP_SPEEDS = {"planet": (125.0, 155.0), "space": (210.0, 1430.0)}  # space: your ship, recorded 2026-12-08 (210 cruise, 1430 boost); planet: game PlanetEngine
 # AeroPak: the pulse drive: the game's MiniWarpSpeed (66 km/s; 69.5 measured with bonuses), held until it
 # drops out this far above the planet, then straight down to the exit speed (the ship does it in a frame)
 SHIP_PULSE_KMS = 66.0
@@ -118,13 +118,13 @@ SHIP_OVERSPEED = 0.9    # 1/s: how fast speed above the throttle's (a boost or b
 # Heading: the ship's follow is rate-limited and damped, not a snap to the camera. These make the body turn
 # after the camera smoothly (the turn rate eases in and out) instead of jerking with every camera twitch.
 HEAD_SMOOTH = 0.12
-HEAD_RATE_SMOOTH = 0.08      # how fast a turn builds up at a hover
-HEAD_RATE_SMOOTH_FAST = 0.35 # ... and at speed (the ship takes ~1.3 s to reach its full turn)
-HEAD_RATE_STOP = 0.12        # a turn settles faster than it starts (the ship: ~0.5 s)
+HEAD_RATE_SMOOTH = 0.2      # how fast a turn builds up at a hover
+HEAD_RATE_SMOOTH_FAST = 0.65 # recorded: the ship's turn reaches full rate in ~2 s
+HEAD_RATE_STOP = 0.4         # recorded: and settles in ~1-2 s
 # Turn rate by speed (measured on the user's ship: ~42 deg/s at any speed). AeroPak turns tighter than the
 # ship but never whips round at speed: the cap is TURN_LAT_ACC / speed, between these limits.
-TURN_RATE_MIN = math.radians(63.0)   # the ship's 42 deg/s x1.5, at cruise, boost and warp speeds
-TURN_RATE_MAX = math.radians(200.0)  # slow and hovering
+TURN_RATE_MIN = math.radians(60.0)   # your ship, recorded 2026-12-08: 58-62 deg/s full stick at ~220 m/s
+TURN_RATE_MAX = math.radians(90.0)   # slow and hovering (was 200)
 TURN_LAT_ACC = 300.0                 # m/s^2
 def turn_cap(speed):
     return max(TURN_RATE_MIN, min(TURN_RATE_MAX, TURN_LAT_ACC / max(1.0, float(speed))))
@@ -134,12 +134,16 @@ def turn_ease(speed):
 CUR_ENV = "planet"
 LEVEL_DEADZONE = math.radians(12)
 LOOK_PITCH_FULL = math.radians(28)
-YAW_RATE_MAX = math.radians(200)   # AeroPak: a fast fighter's turn, x1.15 (was 720)
-STEER_YAW_RATE = math.radians(150)    # AeroPak: the left stick's turn rate at full tilt (pad steering)
+YAW_RATE_MAX = math.radians(90)   # AeroPak 2026-12-08: ship-like (was 200)
+STEER_YAW_RATE = math.radians(90)    # AeroPak 2026-12-08: ship-like (was 150)
 STEER_PITCH_RATE = math.radians(115)
+SHIP_CAM_DELAY = 0.15                 # AeroPak 2026-12-08: moving, the camera swings back behind you after this (ship camera)
+SHIP_CAM_FREE_BELOW = 15.0            # m/s: slower than this the camera looks around freely (a stopped ship)
 PAD_CENTER_DELAY = 1.5                # and how soon the camera swings back behind you after a look around
-PITCH_RATE_MAX = math.radians(160)  # AeroPak (was 270)
+PITCH_RATE_MAX = math.radians(90)  # AeroPak 2026-12-08: ship-like (was 160)
 PITCH_LIMIT = math.radians(85)
+STICK_PITCH = True                   # AeroPak 2026-12-08: pad steering: stick up / down tips the nose, like a ship
+STEER_PITCH_RATE = math.radians(60)  # its rate at full tilt
 CARVE_RATE_MAX = math.radians(240)
 HEAD_HOLD = math.sin(math.radians(3))
 SNAP_ANGLE = math.radians(60)
@@ -703,6 +707,76 @@ def tame_space_jetpack():
         print(f"space jetpack: couldn't check it ({e!r})", flush=True)
 if BASE:
     tame_space_jetpack()
+SHIP_FRAME = {}
+SHIP_LOOK_T = [-99.0]
+SHIP_FACE = [None, -99.0]
+SHIP_FACE_RATE = math.radians(30.0)  # recorded: the ship camera drifts back ~30 deg/s
+SHIP_DBG = [0.0, 0.0]
+def ship_steer_space(dt, cf, cu, speed):
+    """AeroPak 2026-12-08: ship steering in space: your own heading, turned by the left stick at the ship's eased
+    turn rates (yaw about your up, pitch about your right); the camera swings back behind it (PAD_CENTER_DELAY)."""
+    fr = SHIP_FRAME
+    if "f" not in fr:
+        fr["f"], fr["u"], fr["yr"], fr["pr"] = unit(cf), unit(cu - cf * float(np.dot(cu, cf))), 0.0, 0.0
+    yaw_, pitch_ = PAD.steer_axes()
+    sp_ = PAD.cfg.get("steer_speed", 1.0)
+    cap_ = turn_cap(speed)
+    for k_, want_ in (("yr", yaw_ * sp_ * min(STEER_YAW_RATE, cap_)), ("pr", pitch_ * sp_ * min(STEER_PITCH_RATE, cap_))):
+        r_ = fr[k_]
+        tc_ = turn_ease(speed) if abs(want_) > abs(r_) and want_ * r_ >= 0 else HEAD_RATE_STOP
+        fr[k_] = r_ + (want_ - r_) * ease(dt, tc_)
+    f, u = fr["f"], fr["u"]
+    f_prev_ = f
+    a_ = fr["yr"] * dt
+    f = f * math.cos(a_) + np.cross(f, u) * math.sin(a_)
+    b_ = fr["pr"] * dt
+    f, u = f * math.cos(b_) + u * math.sin(b_), u * math.cos(b_) - f * math.sin(b_)
+    f = unit(f)
+    u = unit(u - f * float(np.dot(u, f)))
+    fr["f"], fr["u"] = f, u
+    if (abs(yaw_) > 0.05 or abs(pitch_) > 0.05) and time.perf_counter() - SHIP_DBG[1] > 0.5:
+        SHIP_DBG[1] = time.perf_counter()
+        print(f"ship stick: L/R {yaw_:+.2f} -> turn {math.degrees(fr['yr']):+.0f} deg/s, U/D {pitch_:+.2f} -> pitch "
+              f"{math.degrees(fr['pr']):+.0f} deg/s (cap {math.degrees(turn_cap(speed)):.0f}, speed {speed:.0f})", flush=True)
+    j_ = math.degrees(math.acos(max(-1.0, min(1.0, float(np.dot(f, f_prev_))))))
+    if j_ > 10.0:
+        print(f"ship heading jumped {j_:.0f} deg in one frame (stick {yaw_:+.2f} {pitch_:+.2f})", flush=True)
+    return f, np.cross(f, u), u
+# AeroPak 2026-12-08: the ship's own camera behaviour on the flight camera. GcCameraGlobals keeps every follow camera in
+# one format (GcCameraFollowSettings, 0x... each); the ship's (SpaceshipFollowCam) sits at G + 0x4110, the jetpack's at
+# G + 0x1250 (planet, CharacterAirborneCam) and G + 0x2790 (space, CharacterSpaceCam). Offsets inside a block were
+# found by rebuilding the game's own GCCAMERAGLOBALS with one marked value at a time (MBINCompiler 7.15, build 187408).
+SHIP_CAM_BLOCK = 0x4110
+SHIP_CAM_TARGETS = (0x1250, 0x2790)
+SHIP_CAM_FIELDS = {"CenterStartTime": 0x3C,  # centring speeds stay the jetpack camera's own (the ship's snapped it back)
+                   "HorizRotationAngleMaxPerFrame": 0x50, "LookStickLimitAngle": 0x5C, "LookStickOffset": 0x60,
+                   "MinMoveVelToTriggerSpring": 0x6C, "VertMaxSpring": 0xE0}  # SpringSpeed / VelocityAnticipate left out: the ship's are 0 (it uses ShipCam* instead)
+SHIP_CAM_ORIG = {}
+def ship_cam_apply(pm_, base_, on_):
+    g_ = base_ + getattr(viewdir, "G", None) if False else None
+    try:
+        import offsets as O_
+        g_ = base_ + O_.G
+    except Exception:
+        return
+    try:
+        if on_ and not SHIP_CAM_ORIG:
+            for t_ in SHIP_CAM_TARGETS:
+                for nm_, off_ in SHIP_CAM_FIELDS.items():
+                    SHIP_CAM_ORIG[(t_, off_)] = pm_.read_float(g_ + t_ + off_)
+            SHIP_CAM_ORIG["ship_center"] = pm_.read_float(g_ + SHIP_CAM_BLOCK + 0x3C)
+            for t_ in SHIP_CAM_TARGETS:
+                for nm_, off_ in SHIP_CAM_FIELDS.items():
+                    pm_.write_float(g_ + t_ + off_, pm_.read_float(g_ + SHIP_CAM_BLOCK + off_))
+            print("ship camera: the flight camera takes the ship camera's centring, look limit and spring "
+                  f"(look limit {pm_.read_float(g_ + SHIP_CAM_BLOCK + 0x5C):g} deg, re-centre after {SHIP_CAM_ORIG['ship_center']:g} s)", flush=True)
+        elif not on_ and SHIP_CAM_ORIG:
+            for k_, v_ in list(SHIP_CAM_ORIG.items()):
+                if isinstance(k_, tuple):
+                    pm_.write_float(g_ + k_[0] + k_[1], v_)
+            SHIP_CAM_ORIG.clear()
+    except Exception as e_:
+        print("ship camera failed:", e_, flush=True)
 def cam_axes():
     r = viewdir.cam_axes(pm, BASE) if viewdir is not None and BASE is not None else None
     if r is None:
@@ -1702,9 +1776,21 @@ class Steer:
                 self.pitch = 0.0
             self.head_known = True
             yaw_, pitch_ = stick
-            a_ = yaw_ * STEER_YAW_RATE * dt
+            # AeroPak 2026-12-08: ship-style: eased turn rate (gentler with speed); the stick's up / down tips the nose
+            spd_s = getattr(self, "speed", 0.0)
+            self.yaw_rate = getattr(self, "yaw_rate", 0.0)
+            want_y = yaw_ * min(STEER_YAW_RATE, turn_cap(spd_s))
+            tc_y = turn_ease(spd_s) if abs(want_y) > abs(self.yaw_rate) and want_y * self.yaw_rate >= 0 else HEAD_RATE_STOP
+            self.yaw_rate += (want_y - self.yaw_rate) * ease(dt, tc_y)
+            a_ = self.yaw_rate * dt
             self.head = unit(self.head * math.cos(a_) + np.cross(self.head, up) * math.sin(a_))
-            if view is not None and true_view:
+            if STICK_PITCH:
+                self.pitch_rate = getattr(self, "pitch_rate", 0.0)
+                want_p = pitch_ * min(STEER_PITCH_RATE, turn_cap(spd_s))
+                tc_p = turn_ease(spd_s) if abs(want_p) > abs(self.pitch_rate) and want_p * self.pitch_rate >= 0 else HEAD_RATE_STOP
+                self.pitch_rate += (want_p - self.pitch_rate) * ease(dt, tc_p)
+                self.pitch = max(-PITCH_LIMIT, min(PITCH_LIMIT, self.pitch + self.pitch_rate * dt))
+            elif view is not None and true_view:
                 # the nose follows the camera's tilt (the right stick), as in camera flight
                 d_ = float(np.clip(np.dot(view, up), -1.0, 1.0))
                 pt_ = max(-PITCH_LIMIT, min(PITCH_LIMIT, math.atan2(d_, math.sqrt(max(0.0, 1.0 - d_ * d_)))))
@@ -2783,13 +2869,20 @@ def main():
             refused=on and now - boom.refused_t < SONIC_REFUSED_SHOW,
             **(dict(zip(("eta", "eta_dist"), arrival(v))) if on and space else {}))
         cwant_ = (on, bool(on and PAD.steering() and ROUTE.src == "pad" and ap is None))  # AeroPak: free look while pulled
+        if cwant_[1]:
+            # AeroPak 2026-12-08: ship camera: moving, it stays behind you (swings back at once, with the game's own drag,
+            # and springs back if you push it round); stopped, it looks around freely
+            cwant_ = (on, True, float(np.linalg.norm(v)) > SHIP_CAM_FREE_BELOW)
         if cwant_ != center_on and shoulder.ok():
             center_on = cwant_
             # AeroPak: steering with the left stick, the camera swings back behind you like a ship's
-            lookcam.center_delay(pm, shoulder.base, (PAD_CENTER_DELAY if cwant_[1] else FLY_CENTER_DELAY) if on
-                                 else CAM_CENTER_DELAY)
+            ship_cam_apply(pm, shoulder.base, bool(on and cwant_[1]))
+            dl_ = ((SHIP_CAM_DELAY if len(cwant_) > 2 and cwant_[2] else FLY_CENTER_DELAY) if cwant_[1] else FLY_CENTER_DELAY)
+            if on and cwant_[1] and SHIP_CAM_ORIG:
+                dl_ = SHIP_CAM_ORIG.get("ship_center", dl_) if len(cwant_) > 2 and cwant_[2] else FLY_CENTER_DELAY
+            lookcam.center_delay(pm, shoulder.base, dl_ if on else CAM_CENTER_DELAY)
             try:
-                pm.write_float(shoulder.base + SPACE_CAM_CENTER, FLY_CENTER_DELAY if on else SPACE_CAM_CENTER_SHIPPED)
+                pm.write_float(shoulder.base + SPACE_CAM_CENTER, dl_ if on else SPACE_CAM_CENTER_SHIPPED)
             except Exception:
                 pass
         if now >= next_beat:
@@ -3459,6 +3552,47 @@ def main():
                 if f_ is not None:
                     sp_axes = (f_, r_, u_)
                 fwd, right, cam_up = sp_axes
+                if on and PAD.steering() and ROUTE.src == "pad" and fwd is not None and cam_up is not None:
+                    cf_dbg_ = fwd
+                    fwd, right, cam_up = ship_steer_space(dt, fwd, cam_up, float(np.linalg.norm(v)))
+                    try:
+                        if math.hypot(PAD.pad.rx, PAD.pad.ry) > 0.15:
+                            SHIP_LOOK_T[0] = now  # the right stick is looking around: the camera is free
+                    except Exception:
+                        pass
+                    moving_ = float(np.linalg.norm(v)) > SHIP_CAM_FREE_BELOW
+                    if player and freeze is None and xhold is None and now - SHIP_LOOK_T[0] > (SHIP_CAM_DELAY if moving_ else PAD_CENTER_DELAY):  # never fights the right stick
+                        try:  # AeroPak: the game's own facing eases onto your heading (~30 deg/s, the ship's return), so
+                            # its camera drifts back behind you instead of snapping
+                            if SHIP_FACE[0] is None or now - SHIP_FACE[1] > 0.3:
+                                gb_ = clean_unit(-rd(player + PLAYER_ORIENT + 0x10))
+                                SHIP_FACE[0] = gb_ if gb_ is not None else fwd
+                            fc_ = SHIP_FACE[0]
+                            a_f = math.acos(max(-1.0, min(1.0, float(np.dot(fc_, fwd)))))
+                            st_f = min(a_f, SHIP_FACE_RATE * dt, a_f * ease(dt, 0.35))
+                            if a_f > 1e-4:
+                                ax_f = np.cross(fc_, fwd)
+                                nf_ = float(np.linalg.norm(ax_f))
+                                if nf_ > 1e-6:
+                                    ax_f /= nf_
+                                    fc_ = unit(fc_ * math.cos(st_f) + np.cross(ax_f, fc_) * math.sin(st_f)
+                                               + ax_f * float(np.dot(ax_f, fc_)) * (1 - math.cos(st_f)))
+                                else:
+                                    fc_ = fwd
+                            SHIP_FACE[0], SHIP_FACE[1] = fc_, now
+                            pm.write_bytes(player + PLAYER_ORIENT, struct.pack("<3f", *cam_up), 12)
+                            pm.write_bytes(player + PLAYER_ORIENT + 0x10, struct.pack("<3f", *(-fc_)), 12)
+                            pm.write_bytes(player + 0x3480, struct.pack("<3f", *(-fc_)), 12)
+                        except Exception:
+                            pass
+                    if now - SHIP_DBG[0] > 2.0:
+                        SHIP_DBG[0] = now
+                        print(f"ship steer: stick {PAD.steer_axes()[0]:+.2f} {PAD.steer_axes()[1]:+.2f} heading vs camera "
+                              f"{math.degrees(math.acos(max(-1.0, min(1.0, float(np.dot(fwd, cf_dbg_)))))):.0f} deg", flush=True)
+                else:
+                    if SHIP_FRAME:
+                        print(f"ship frame reset: on {on} steering {PAD.steering()} route {ROUTE.src} fwd {fwd is not None} up {cam_up is not None}", flush=True)
+                    SHIP_FRAME.clear()
                 if cam_up is not None:
                     up = cam_up
                 if player and BASE is not None:
@@ -3527,6 +3661,8 @@ def main():
             prof_env = env_
             if THROTTLE_MODE:
                 throttle, thr_lock, reversing = throttle_step(throttle, fin_, dt, now, thr_lock)
+                if lt_ > 0.05:
+                    reversing = False  # AeroPak 2026-12-08: L2 brakes to a hover (upright), never into reverse
                 coast_ = coast_time(env_)
                 if (coast_ > 0.0 and fin_ == 0 and throttle > 0.0 and not cruise and not suspended
                         and not (SET.flight["afterburner_mode"] == "hold" and down("SHIFT"))):
@@ -4575,7 +4711,7 @@ def main():
             if str(SET.effects.get("style", "minimal")).lower() == "minimal":
                 # AeroPak: the minimal style: only the camera easing back with speed, and a light blur
                 top_ = max(1.0, MAX_SPEED * (THRUST_FWD / 18.0 / SPACE_DRAG_THRUST if space else MPS_LEVEL))
-                speedfx.update_speed(dt, 1.6 if cruise else float(np.linalg.norm(v)) / top_, comet_w)
+                speedfx.update_speed(dt, 1.6 if cruise else float(np.linalg.norm(v)) / top_, comet_w, warp=cruise, space=bool(space))
             else:
                 speedfx.update(dt, 1.0 if dive else 0.0, 1.0 if burning else 0.0, sonic_fx, max(cruise_fx * 0.5, warp_amt_))
             if HAND_GLOW is not None:  # AeroPak: the hands glow with speed
