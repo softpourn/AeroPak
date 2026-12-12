@@ -5,6 +5,7 @@ BUTTONS = dict(UP=0x0001, DOWN=0x0002, LEFT=0x0004, RIGHT=0x0008, START=0x0010, 
                LS=0x0040, RS=0x0080, LB=0x0100, RB=0x0200, A=0x1000, B=0x2000, X=0x4000, Y=0x8000)
 STICK_DEAD_L = 0.24
 STICK_DEAD_R = 0.27
+STEER_AXIS_DEAD = 0.22  # AeroPak: left-stick steering, each axis on its own
 TRIGGER_DEAD = 0.12
 RESCAN = 1.0
 class _GP(ctypes.Structure):
@@ -490,7 +491,12 @@ class FlightPad:
         if not self.steering():
             return 0.0, 0.0
         p = self.pad
-        return self._curve(p.lx), -self._curve(p.ly)  # AeroPak 2026-12-08: ship style: stick up = nose down
+        # AeroPak 2026-12-12: per-axis dead zone on top of the round one, so a sideways push for a turn doesn't
+        # also pitch (and a forward push doesn't also yaw) - a thumb is never exactly level.
+        def axis_(v, dz=STEER_AXIS_DEAD):
+            a_ = abs(v)
+            return 0.0 if a_ <= dz else math.copysign((a_ - dz) / (1.0 - dz), v)
+        return self._curve(axis_(p.lx)), -self._curve(axis_(p.ly))  # ship style: stick up = nose down
     def card(self):
         c = self.cfg
         n = lambda k: "+".join(c[k]) or "-"
