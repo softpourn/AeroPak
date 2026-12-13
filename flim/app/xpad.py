@@ -201,19 +201,19 @@ class Pad:
 PAD_NAMES = set(BUTTONS) | {"LT", "RT"}
 PAD_DEFAULTS = dict(
     enabled="yes",
-    fly_toggle="none", # AeroPak: no double-tap: hold Square to take off and land
+    fly_toggle="none", # AeroPak: no double-tap A (Cross fires, as in the ship)
     fly_hold="X",      # AeroPak: double-tap Square to take off / land
     aeropull="A",      # AeroPak: Cross = AeroPull (beacon, then pull) on a noncombatant, the blaster otherwise
-    climb="X",      # AeroPak: no up / down in flight (Triangle and Circle are warp and boost; the d-pad
-    descend="B",    # is the game's)
+    climb="none",      # AeroPak: ship layout (game Flight Controls): no up / down buttons; Square lands,
+    descend="none",    # Circle boosts, Triangle is weapon mode
     roll_left="LB",
     roll_right="RB",
-    afterburner="LS",  # AeroPak 2026-12-08: boost = press the left stick in, or double-flick it forward
-    boost_alt="none",  # AeroPak 2026-12-08: Circle descends now
+    afterburner="none",  # AeroPak: ship layout: Circle boosts (boost_alt); L3 stays the game's scan
+    boost_alt="B",     # AeroPak: hold Circle to boost, as in the ship
     faster="RIGHT",
     slower="LEFT",
     sonic_boom="LB+RB",  # AeroPak: the warp, like the game's pulse drive (L1 + R1 held)
-    warp_alt="Y",      # AeroPak: ... or Triangle
+    warp_alt="none",     # AeroPak: ship layout: hold L1+R1 warps; Triangle stays the game's weapon mode
     throttle_up="RT",  # AeroPak: R2 thrusts, L2 brakes
     throttle_down="LT",
     hard_brake="none",
