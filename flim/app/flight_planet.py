@@ -3396,6 +3396,9 @@ def main():
                         cam_angles_until, cam_pitch_in = now + 2.0, None
                         gu_ = game_up()
                         f_, r_, u_ = cam_axes()
+                        if "f" in SHIP_FRAME and PAD.steering():
+                            # AeroPak 2026-12-13: ship steering: the nose carries over into the atmosphere, not the camera
+                            f_, u_ = SHIP_FRAME["f"], SHIP_FRAME["u"]
                         if gu_ is not None and f_ is not None:
                             steer = Steer(gu_, pitch_steers=CAMERA_PITCH_STEERS)
                             h_ = flat(f_ + u_ * abs(float(np.dot(f_, gu_))), gu_)
