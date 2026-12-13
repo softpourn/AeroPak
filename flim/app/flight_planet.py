@@ -3399,6 +3399,7 @@ def main():
                         if "f" in SHIP_FRAME and PAD.steering():
                             # AeroPak 2026-12-13: ship steering: the nose carries over into the atmosphere, not the camera
                             f_, u_ = SHIP_FRAME["f"], SHIP_FRAME["u"]
+                        SHIP_FRAME.clear()  # back in space it starts again from your flight direction
                         if gu_ is not None and f_ is not None:
                             steer = Steer(gu_, pitch_steers=CAMERA_PITCH_STEERS)
                             h_ = flat(f_ + u_ * abs(float(np.dot(f_, gu_))), gu_)
