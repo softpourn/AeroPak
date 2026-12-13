@@ -486,7 +486,12 @@ def aeropull_btn():
     if bool(_gaks(0x01) & 0x8000):
         return True
     return PAD.enabled and PAD.active and PAD._val(PAD.cfg.get("aeropull") or ()) > 0.5
-LT_BRAKE = 2.2        # AeroPak: 1/s, L2 fully pressed: speed falls to a third each half second
+LT_BRAKE = 2.2        # AeroPak: (old) 1/s exponential brake: speed fell to a third each half second - too abrupt
+# AeroPak 2026-12-13: L2 brakes like a ship: a steady deceleration plus a share that grows with speed,
+# dv/dt = -(LT_BRAKE_ACC + LT_BRAKE_K * speed) * L2. Full L2: ~2 s from cruise (210 m/s), ~5 s from boost (1430 m/s).
+LT_BRAKE_ACC = 50.0   # m/s^2
+LT_BRAKE_K = 0.6      # 1/s
+LT_THROTTLE_TIME = 2.0  # s: full L2 takes the throttle from full to none in this time
 LAND_NEAR = 300.0         # AeroPak: m above the planet's sea level: closer than this, holding Square lands gracefully
 LAND_NEAR_SPACE = 25000.0  # m: in space this near a planet, holding Square brings you down onto it
 LAND_DESCENT = (5.0, 45.0)  # m/s down: slowest near the ground, fastest high up (altitude / 2.5 between)
@@ -3670,7 +3675,10 @@ def main():
                     pass
             if lt_ > 0.05:
                 fw = max(fw, 0.0) if PAD._val(PAD.cfg.get("throttle_up") or ()) > 0.05 else (0.0 if fw < 0 else fw)
-                v = v * math.exp(-LT_BRAKE * lt_ * dt)
+                sp_b = float(np.linalg.norm(v))
+                if sp_b > 1e-6:
+                    sp_n = max(0.0, sp_b - (LT_BRAKE_ACC + LT_BRAKE_K * sp_b) * lt_ * dt)
+                    v = v * (sp_n / sp_b)
                 if float(np.linalg.norm(v)) < 1.5:
                     v = np.zeros(3)
             env_ = "space" if space else ("water" if water else "planet")
@@ -3685,6 +3693,10 @@ def main():
                 throttle, thr_lock, reversing = throttle_step(throttle, fin_, dt, now, thr_lock)
                 if lt_ > 0.05:
                     reversing = False  # AeroPak 2026-12-08: L2 brakes to a hover (upright), never into reverse
+                    if PAD._val(PAD.cfg.get("throttle_up") or ()) <= 0.05:
+                        # AeroPak 2026-12-13: L2 also winds the throttle down (like a ship's brake), so the engines
+                        # stop pushing against the gentler brake; letting go leaves it where the brake took it
+                        throttle = max(0.0, throttle - lt_ * dt / LT_THROTTLE_TIME)
                 coast_ = coast_time(env_)
                 if (coast_ > 0.0 and fin_ == 0 and throttle > 0.0 and not cruise and not suspended
                         and not (SET.flight["afterburner_mode"] == "hold" and down("SHIFT"))):
