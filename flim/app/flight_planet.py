@@ -1805,7 +1805,9 @@ class Steer:
                 self.pitch += max(-PITCH_RATE_MAX * dt, min(PITCH_RATE_MAX * dt, gap_))
             head = flat(self.head, up)
             self.head = head if head is not None else any_flat(up)
-            head, p = self.head, dead_zone(self.pitch)
+            # AeroPak 2026-12-13: the stick's pitch is used as is: dead_zone() is for camera-led flight (a small camera
+            # tilt stays level) and made the first 12 deg of stick pitch do nothing, then jump
+            head, p = self.head, self.pitch
             self.stick_was = True
             return (head * math.cos(p) + up * math.sin(p), np.cross(head, up), up * math.cos(p) - head * math.sin(p))
         if self.stick_was:
