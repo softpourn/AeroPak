@@ -505,6 +505,18 @@ LAND_NEAR = 300.0         # AeroPak: m above the planet's sea level: closer than
 LAND_NEAR_SPACE = 25000.0  # m: in space this near a planet, holding Square brings you down onto it
 LAND_DESCENT = (5.0, 45.0)  # m/s down: slowest near the ground, fastest high up (altitude / 2.5 between)
 LAND_SIDE_TC = 0.6         # s: sideways drift dies away while landing
+# AeroPak 2026-12-13: kinetic landing. Double-tap Square while diving or flying fast: a committed drop instead of the
+# slow touchdown. Sideways speed dies fast, you come straight down at up to KL_DOWN_MAX and brake hard just above the
+# ground (KL_DECEL), touching down at KL_TOUCH. The ground is exact where you last took off / landed on this planet;
+# elsewhere only sea level is known, so the drop is capped at KL_DOWN_UNKNOWN there.
+KL_MIN_SPEED = 60.0      # m/s: flying at least this fast ...
+KL_MIN_DIVE = 20.0       # ... or coming down at least this fast, the landing is kinetic
+KL_NEAR = 2000.0         # m above the ground: a kinetic landing can start from this high (a normal one: LAND_NEAR)
+KL_DOWN_MAX = 120.0      # m/s down at most
+KL_DOWN_UNKNOWN = 35.0   # m/s down at most where the ground height isn't known
+KL_DECEL = 60.0          # m/s^2: the braking just above the ground
+KL_TOUCH = 8.0           # m/s down at touchdown
+KL_SIDE_TC = 0.25        # s: sideways speed dies away this fast
 def sea_alt_at(p, me):
     """AeroPak: metres above the nearest planet's sea-level sphere of world point p (me = where you are)."""
     try:
@@ -2409,6 +2421,7 @@ def main():
     tag_chk = None  # AeroPak: (check time, Tagged markers before) after a beacon presses the game's tag
     appr_t, appr_bodies, appr_say = 0.0, [], None  # AeroPak: approach slowdown
     fly_hold_lock, landing = False, False  # AeroPak: Square down last loop; take-off / landing
+    kinetic = False  # AeroPak: the landing in progress is a kinetic one
     ground_ref = None  # AeroPak: sea-level height of the ground where you last took off / landed / are landing
     auto_land = False  # AeroPak: the landing a planet pull ends in: lands you by itself (thrust can't call it off)
     fly_hold_t, ap_beacon, ap_btn_was = None, None, False  # AeroPak: R2 hold start, placed beacon, Cross last loop
@@ -3051,9 +3064,14 @@ def main():
                     if not on or landing:
                         f8 = True  # take off (or, held again while landing, drop now)
                         landing = False
-                    elif not space and alt_ is not None and alt_ < LAND_NEAR:
+                    elif not space and alt_ is not None and (
+                            alt_ < LAND_NEAR or (alt_ - (ground_ref or 0.0) < KL_NEAR and (
+                                float(np.linalg.norm(v)) >= KL_MIN_SPEED
+                                or (up is not None and -float(np.dot(v, up)) >= KL_MIN_DIVE)))):
                         landing, throttle = True, 0.0  # AeroPak: the throttle left forward no longer calls it off
-                        status("landing", "speed_down")
+                        kinetic = (float(np.linalg.norm(v)) >= KL_MIN_SPEED
+                                   or (up is not None and -float(np.dot(v, up)) >= KL_MIN_DIVE))
+                        status("kinetic landing" if kinetic else "landing", "speed_down")
                     else:
                         f8 = True  # high up, or in space: flight off (in space it used to start a landing on the
                         # planet below, which the throttle called off at once, so the double-tap did nothing)
@@ -4650,6 +4668,7 @@ def main():
             # AeroPak: a graceful landing (Square held near the ground or a planet)
             if not landing:
                 auto_land = False
+                kinetic = False
             if landing and on:
                 # AeroPak: thrust during a pull, or the landing after one, doesn't call it off; boosting does
                 if (cl > 0 or burning or (fw > 0.05 and not auto_land)) and ap is None:
@@ -4673,14 +4692,27 @@ def main():
                     alt_ = planet_alt()
                     if alt_ is not None and ground_ref is not None:
                         alt_ -= ground_ref  # AeroPak: above the ground we know, not sea level
-                    if alt_ is not None and alt_ <= 0.0:
-                        want_ = -2.0 * LAND_DESCENT[0]  # the ground is lower than we knew: keep coming down gently
+                    if kinetic:
+                        # AeroPak: kinetic landing: fast drop, hard brake just above the ground
+                        if alt_ is not None and alt_ <= 0.0:
+                            want_ = -2.0 * LAND_DESCENT[0]
+                        else:
+                            a_k = max(0.0, (alt_ if alt_ is not None else 30.0) - 2.0)
+                            cap_k = KL_DOWN_MAX if ground_ref is not None else KL_DOWN_UNKNOWN
+                            want_ = -min(cap_k, math.sqrt(KL_TOUCH * KL_TOUCH + 2.0 * KL_DECEL * a_k))
+                        vu_ = float(np.dot(v, up))
+                        vh_ = (v - up * vu_) * math.exp(-dt / KL_SIDE_TC)
+                        vu_ += (want_ - vu_) * ease(dt, 0.12)
+                        v = vh_ + up * vu_
                     else:
-                        want_ = -max(LAND_DESCENT[0], min(LAND_DESCENT[1], (alt_ if alt_ is not None else 30.0) / 2.5))
-                    vu_ = float(np.dot(v, up))
-                    vh_ = (v - up * vu_) * math.exp(-dt / LAND_SIDE_TC)
-                    vu_ += (want_ - vu_) * ease(dt, 0.4)
-                    v = vh_ + up * vu_
+                        if alt_ is not None and alt_ <= 0.0:
+                            want_ = -2.0 * LAND_DESCENT[0]  # the ground is lower than we knew: keep coming down gently
+                        else:
+                            want_ = -max(LAND_DESCENT[0], min(LAND_DESCENT[1], (alt_ if alt_ is not None else 30.0) / 2.5))
+                        vu_ = float(np.dot(v, up))
+                        vh_ = (v - up * vu_) * math.exp(-dt / LAND_SIDE_TC)
+                        vu_ += (want_ - vu_) * ease(dt, 0.4)
+                        v = vh_ + up * vu_
             elif landing:
                 landing = False
             if APPROACH_ON and space and player and pull is None and ap is None and not (SHIP_FEEL and cruise):
