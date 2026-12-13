@@ -433,6 +433,8 @@ class PadRoute:
             self.kbm_t = key_t
         want = "pad" if pad_t > self.kbm_t else "kb"
         if want != self.src:
+            print(f"input route {self.src} -> {want} (pad last used {now - pad_t:.2f} s ago, keyboard/mouse "
+                  f"{now - self.kbm_t:.2f} s ago{', mouse button' if btn_ else ''})", flush=True)
             self.src, self.hold_off, self.switch_t = want, now + self.GAP, now
             self.switches += 1
             self.pend_down = self.pend_up = False
@@ -712,12 +714,16 @@ SHIP_LOOK_T = [-99.0]
 SHIP_FACE = [None, -99.0]
 SHIP_FACE_RATE = math.radians(30.0)  # recorded: the ship camera drifts back ~30 deg/s
 SHIP_DBG = [0.0, 0.0]
-def ship_steer_space(dt, cf, cu, speed):
+def ship_steer_space(dt, cf, cu, speed, start_f=None):
     """AeroPak 2026-12-08: ship steering in space: your own heading, turned by the left stick at the ship's eased
     turn rates (yaw about your up, pitch about your right); the camera swings back behind it (PAD_CENTER_DELAY)."""
     fr = SHIP_FRAME
     if "f" not in fr:
-        fr["f"], fr["u"], fr["yr"], fr["pr"] = unit(cf), unit(cu - cf * float(np.dot(cu, cf))), 0.0, 0.0
+        # AeroPak 2026-12-13: start from where you're actually going (velocity, or the body's facing at a hover),
+        # never from the camera: the ship's camera follows the nose, the nose never jumps to the camera.
+        f0_ = start_f if start_f is not None else cf
+        fr["f"], fr["u"], fr["yr"], fr["pr"] = unit(f0_), unit(cu - f0_ * float(np.dot(cu, f0_))), 0.0, 0.0
+        print(f"ship frame start: {'flight direction' if start_f is not None else 'camera (no direction known)'}", flush=True)
     yaw_, pitch_ = PAD.steer_axes()
     sp_ = PAD.cfg.get("steer_speed", 1.0)
     cap_ = turn_cap(speed)
@@ -3554,7 +3560,16 @@ def main():
                 fwd, right, cam_up = sp_axes
                 if on and PAD.steering() and ROUTE.src == "pad" and fwd is not None and cam_up is not None:
                     cf_dbg_ = fwd
-                    fwd, right, cam_up = ship_steer_space(dt, fwd, cam_up, float(np.linalg.norm(v)))
+                    sf_ = None
+                    if "f" not in SHIP_FRAME:
+                        try:
+                            if float(np.linalg.norm(v)) > 5.0:
+                                sf_ = unit(v)
+                            elif player:
+                                sf_ = clean_unit(-rd(player + PLAYER_ORIENT + 0x10))
+                        except Exception:
+                            sf_ = None
+                    fwd, right, cam_up = ship_steer_space(dt, fwd, cam_up, float(np.linalg.norm(v)), sf_)
                     try:
                         if math.hypot(PAD.pad.rx, PAD.pad.ry) > 0.15:
                             SHIP_LOOK_T[0] = now  # the right stick is looking around: the camera is free
