@@ -741,7 +741,10 @@ SHIP_FACE = [None, -99.0]
 SHIP_FACE_RATE = math.radians(180.0)  # AeroPak 2026-12-13: the body turns back onto the heading quickly (damped, below), so
 # the game's own ship-camera glide (its centring settings) is what you see; at 30 deg/s it was a slow crawl back
 SHIP_DBG = [0.0, 0.0]
-def ship_steer_space(dt, cf, cu, speed, start_f=None):
+# AeroPak 2026-12-13: pulse (the warp in space) locks steering down to course corrections, like the ship's pulse
+# engine: the left stick still turns you, but at most this fast. Not measured on a ship; tune here.
+PULSE_TURN_RATE = math.radians(12.0)
+def ship_steer_space(dt, cf, cu, speed, start_f=None, pulse=False):
     """AeroPak 2026-12-08: ship steering in space: your own heading, turned by the left stick at the ship's eased
     turn rates (yaw about your up, pitch about your right); the camera swings back behind it (PAD_CENTER_DELAY)."""
     fr = SHIP_FRAME
@@ -754,6 +757,8 @@ def ship_steer_space(dt, cf, cu, speed, start_f=None):
     yaw_, pitch_ = PAD.steer_axes()
     sp_ = PAD.cfg.get("steer_speed", 1.0)
     cap_ = turn_cap(speed)
+    if pulse:
+        cap_ = min(cap_, PULSE_TURN_RATE)
     for k_, want_ in (("yr", yaw_ * sp_ * min(STEER_YAW_RATE, cap_)), ("pr", pitch_ * sp_ * min(STEER_PITCH_RATE, cap_))):
         r_ = fr[k_]
         tc_ = turn_ease(speed) if abs(want_) > abs(r_) and want_ * r_ >= 0 else HEAD_RATE_STOP
@@ -3609,7 +3614,7 @@ def main():
                                 sf_ = clean_unit(-rd(player + PLAYER_ORIENT + 0x10))
                         except Exception:
                             sf_ = None
-                    fwd, right, cam_up = ship_steer_space(dt, fwd, cam_up, float(np.linalg.norm(v)), sf_)
+                    fwd, right, cam_up = ship_steer_space(dt, fwd, cam_up, float(np.linalg.norm(v)), sf_, pulse=bool(cruise))
                     try:
                         if math.hypot(PAD.pad.rx, PAD.pad.ry) > 0.15:
                             SHIP_LOOK_T[0] = now  # the right stick is looking around: the camera is free
