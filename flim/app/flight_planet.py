@@ -106,7 +106,13 @@ SHIP_BOOST_TIME = {"planet": (2.8, 1.5), "space": (4.5, 3.0)}
 _SHIP_SHED = [0.0]      # m/s^2 the extra speed sheds at, set when it starts (0 = not shedding)
 # AeroPak: the ship's speeds (measured 2026-12-07), m/s: (full thrust, boost top). These replace the
 # [planet] / [space] top_speed and boost settings while SHIP_FEEL is on.
-SHIP_SPEEDS = {"planet": (125.0, 155.0), "space": (210.0, 1430.0)}  # space: your ship, recorded 2026-12-08 (210 cruise, 1430 boost); planet: game PlanetEngine
+# Planet: the fastest ship in the timed atmosphere tests (NMS_Starship_Speed_Tests.xlsx: Sentinel Interceptor
+# "Crow", power to Engines, timed over 37,218 u): 206 normal, 388 boost. The HUD is honest at normal thrust but
+# inflates atmospheric boost (that ship's HUD reads 1095), and boost upgrades change only the readout.
+# Space (not timed yet): the HUD reads space speeds x2 (GcSpaceshipGlobals readout multiplier; see the Honest
+# HUD Speed mod), so the Dec 8 readout of 1430 boost is ~715 real. Cruise is held at the planet's 206, since no
+# drag in space should not make the ship slower than in atmosphere (the Dec 8 210 cruise / 2 would give 105).
+SHIP_SPEEDS = {"planet": (206.0, 388.0), "space": (206.0, 715.0)}
 # AeroPak: the pulse drive: the game's MiniWarpSpeed (66 km/s; 69.5 measured with bonuses), held until it
 # drops out this far above the planet, then straight down to the exit speed (the ship does it in a frame)
 SHIP_PULSE_KMS = 66.0
@@ -488,7 +494,7 @@ def aeropull_btn():
     return PAD.enabled and PAD.active and PAD._val(PAD.cfg.get("aeropull") or ()) > 0.5
 LT_BRAKE = 2.2        # AeroPak: (old) 1/s exponential brake: speed fell to a third each half second - too abrupt
 # AeroPak 2026-12-13: L2 brakes like a ship: a steady deceleration plus a share that grows with speed,
-# dv/dt = -(LT_BRAKE_ACC + LT_BRAKE_K * speed) * L2. Full L2: ~2 s from cruise (210 m/s), ~5 s from boost (1430 m/s).
+# dv/dt = -(LT_BRAKE_ACC + LT_BRAKE_K * speed) * L2. Full L2: ~2 s from cruise (206 m/s), ~2.9 s from planet boost (388), ~3.8 s from space boost (715 m/s).
 LT_BRAKE_ACC = 50.0   # m/s^2
 LT_BRAKE_K = 0.6      # 1/s
 LT_THROTTLE_TIME = 2.0  # s: full L2 takes the throttle from full to none in this time
