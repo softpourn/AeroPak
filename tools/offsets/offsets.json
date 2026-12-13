@@ -1,0 +1,591 @@
+{
+  "generated": "2026-12-06T15:22:21",
+  "mode": "live",
+  "game": {
+    "exe": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\No Man's Sky\\Binaries\\NMS.exe",
+    "pe_timestamp": "0x6B0DAD3A",
+    "size_of_image": 125980672,
+    "steam_buildid": "27085133",
+    "nms_build": "187408",
+    "flim_reference_build": "185034"
+  },
+  "values": {
+    "charstate.OFFSET": 532,
+    "charstate.SPAWN_STATE": 876544,
+    "flight_planet.CAM_OBJ": 9629104,
+    "flight_planet.CAM_VTABLE": 78787920,
+    "flight_planet.SPACE_CAM_CENTER": 11548,
+    "flight_planet.ShoulderCam.CAMS": [
+      84205660,
+      84206204,
+      84206476,
+      84206748,
+      84207020,
+      84207292,
+      84207564,
+      84207836,
+      84208108,
+      84208380,
+      84208652,
+      84209196,
+      84209468,
+      84209740,
+      84210012,
+      84211372,
+      84211644,
+      84211916,
+      84212188,
+      84212460,
+      84212732,
+      84213004,
+      84213276,
+      84213548,
+      84213820,
+      84214092,
+      84214364,
+      84214636,
+      84215180
+    ],
+    "limbjets_core.NODE_MGR": 116428584,
+    "limbjets_core.NODE_WORLD": 46509504,
+    "limbjets_core.PM_ADD": 2234592,
+    "limbjets_core.PM_RETIRE": 21108000,
+    "limbjets_core.QA_MENU": 8846704,
+    "limbjets_core.QA_VTABLE": 78800336,
+    "limbjets_core.RVA_CAN_SUMMON_NEXUS": 23611520,
+    "limbjets_core.RVA_FIND_BY_HASH": 46495392,
+    "limbjets_core.RVA_FIND_BY_NAME": 46495600,
+    "limbjets_core.RVA_GET_NAME": 25756960,
+    "limbjets_core.RVA_LANGUAGE": 116380656,
+    "limbjets_core.RVA_MENU_ACTION": 21424352,
+    "limbjets_core.RVA_QA_TRIGGER": 22445008,
+    "limbjets_core.RVA_SET_TO_POSITION": 21607616,
+    "limbjets_core.RVA_TRANSLATE": 46454176,
+    "limbjets_core.SET_LOCAL": 25719520,
+    "limbjets_core.SIM_SOLAR": 7517888,
+    "limbjets_core.THRUSTERS_TBL": 876312,
+    "limbjets_core.TP_AFTER": 22361824,
+    "limbjets_core.TP_BODY_POS": 47316896,
+    "limbjets_core.TP_BODY_RB": 47298000,
+    "limbjets_core.TP_BODY_VEL": 2729248,
+    "limbjets_core.TP_CTRL_TM": 5738736,
+    "limbjets_core.TP_DATA_REGION": 7524664,
+    "limbjets_core.TP_FACE": 2828464,
+    "limbjets_core.TP_PLAYER_POS": 21729232,
+    "limbjets_core.TP_RB_VEL": 47453120,
+    "limbjets_core.TP_REGION": 47594368,
+    "limbjets_core.TP_REGION_DEF": 47594416,
+    "limbjets_core.TP_REGION_GLOBAL": 87537904,
+    "limbjets_core.TP_TO_LOCAL": 47591824,
+    "limbjets_core._PM_OFF": 5107136,
+    "limbjets_mod.JetLocatorBuilder": 18203984,
+    "limbjets_mod.QuickMenuAddAction": 22498480,
+    "limbjets_mod.RefreshJetpackEffect": 18203136,
+    "lookup.BODY_HAVOK": 144,
+    "lookup.CTRL_BODY": 512,
+    "lookup.CTRL_RB": 192,
+    "lookup.GFX_SETTINGS": 116380064,
+    "lookup.HAVOK_VEL": 96,
+    "lookup.PLAYER_COMP": 22032,
+    "lookup.PLAYER_CTRL": 352,
+    "lookup.PLAYER_WEAPON": 992,
+    "lookup.RB_CRB": 800,
+    "lookup.RES_MGR": 116428576,
+    "lookup.VT.cGcPlayer": 78789760,
+    "lookup.VT.cGcPlayerCharacterComponent": 79313120,
+    "lookup.VT.cGcPlayerWeapon": 78790072,
+    "lookup.VT.cTkCharacterRigidBody": 56524432,
+    "lookup.VT.cTkHavokCharacterController": 56520688,
+    "lookupcam.CENTER_START": 4748,
+    "lookupcam.CLOSE_DIST": 20576,
+    "lookupcam.CLOSE_X": 20580,
+    "lookupcam.G": 84202208,
+    "lookupcam.PAN_FAR": 4840,
+    "lookupcam.PAN_NEAR": 4844,
+    "speedfx.GFX_BLUR": 204,
+    "speedfx.GFX_FOV_BLOCK": 176,
+    "viewdir.CAM_MAT": 304,
+    "viewdir.DATA_PTR": 116877656,
+    "viewdir.MGR_OFF": 9621056,
+    "viewdir.MGR_VTABLE": 78786096,
+    "viewdir.PLAYER_OFF": 7523984,
+    "viewdir.PLAYER_UP": 800,
+    "waterspeed.BLOCK": 87236016,
+    "hazard.UI_STRENGTH": 87009744
+  },
+  "report": {
+    "charstate.OFFSET": {
+      "value": "0x214",
+      "status": "verified",
+      "how": "component int is a known state",
+      "old_185034": "0x214",
+      "note": "reads 0 now (0/2/7 ground, 8 air, 16 space); re-check while jetpacking"
+    },
+    "charstate.SPAWN_STATE": {
+      "value": "0xD6000",
+      "status": "found",
+      "how": "thruster table + 0xE8 (same cGcGameState neighbourhood as 185034)",
+      "old_185034": "0xD5FB0",
+      "note": "reads 0 now (0/8/9 on foot, 1/6 ship, 7 exocraft); check in a ship"
+    },
+    "flight_planet.CAM_OBJ": {
+      "value": "0x92EDB0",
+      "status": "verified",
+      "how": "embedded cGcCameraBehaviourPlayerThirdPerson in Data",
+      "old_185034": "0x92ECC0",
+      "note": "RETARGET byte at +0x81C is still the 185034 offset; check it in game"
+    },
+    "flight_planet.CAM_VTABLE": {
+      "value": "0x4B23550",
+      "status": "verified",
+      "how": "vtable of cGcCameraBehaviourPlayerThirdPerson",
+      "old_185034": "0x4B1A1F0"
+    },
+    "flight_planet.SPACE_CAM_CENTER": {
+      "value": "0x2D1C",
+      "status": "verified",
+      "how": "G + NMS.py CharacterUnarmedCam.CenterStartTime",
+      "note": "reads 2.200, FLIM expects [2.2]"
+    },
+    "flight_planet.ShoulderCam.CAMS": {
+      "value": [
+        "0x504E05C",
+        "0x504E27C",
+        "0x504E38C",
+        "0x504E49C",
+        "0x504E5AC",
+        "0x504E6BC",
+        "0x504E7CC",
+        "0x504E8DC",
+        "0x504E9EC",
+        "0x504EAFC",
+        "0x504EC0C",
+        "0x504EE2C",
+        "0x504EF3C",
+        "0x504F04C",
+        "0x504F15C",
+        "0x504F6AC",
+        "0x504F7BC",
+        "0x504F8CC",
+        "0x504F9DC",
+        "0x504FAEC",
+        "0x504FBFC",
+        "0x504FD0C",
+        "0x504FE1C",
+        "0x504FF2C",
+        "0x505003C",
+        "0x505014C",
+        "0x505025C",
+        "0x505036C",
+        "0x505058C"
+      ],
+      "status": "found",
+      "how": "G + NMS.py <cam>.OffsetX",
+      "note": "28/29 shipped values match"
+    },
+    "limbjets_core.NODE_MGR": {
+      "value": "0x6F08F28",
+      "status": "found",
+      "how": "old-exe RIP-relative references, 40/40 agree",
+      "old_185034": "0x6EFE830"
+    },
+    "limbjets_core.NODE_WORLD": {
+      "value": "0x2C5ADC0",
+      "status": "found",
+      "how": "old-exe code match (0.96 vs next 0.17, 160 bytes)",
+      "old_185034": "0x2C533C0"
+    },
+    "limbjets_core.PM_ADD": {
+      "value": "0x2218E0",
+      "status": "verified",
+      "how": "NMS.py signature cGcParticleManager.AddPermanentEffect + old-exe code match (0.93 vs next 0.14, 160 bytes)",
+      "old_185034": "0x221770"
+    },
+    "limbjets_core.PM_RETIRE": {
+      "value": "0x1421520",
+      "status": "verified",
+      "how": "NMS.py signature cGcParticleManager.RetireEffect + old-exe code match (0.95 vs next 0.12, 160 bytes)",
+      "old_185034": "0x141BE20"
+    },
+    "limbjets_core.QA_MENU": {
+      "value": "0x86FD70",
+      "status": "verified",
+      "how": "embedded cGcQuickActionMenu in Data",
+      "old_185034": "0x86FCA0"
+    },
+    "limbjets_core.QA_VTABLE": {
+      "value": "0x4B265D0",
+      "status": "verified",
+      "how": "vtable of cGcQuickActionMenu",
+      "old_185034": "0x4B1D1C0"
+    },
+    "limbjets_core.RVA_CAN_SUMMON_NEXUS": {
+      "value": "0x1684880",
+      "status": "found",
+      "how": "old-exe code match (0.89 vs next 0.11, 160 bytes)",
+      "old_185034": "0x167F020"
+    },
+    "limbjets_core.RVA_FIND_BY_HASH": {
+      "value": "0x2C576A0",
+      "status": "verified",
+      "how": "FLIM 185034 fingerprint (24 bytes, unique) + old-exe code match (0.94 vs next 0.14, 160 bytes)",
+      "old_185034": "0x2C4FE50"
+    },
+    "limbjets_core.RVA_FIND_BY_NAME": {
+      "value": "0x2C57770",
+      "status": "verified",
+      "how": "FLIM 185034 fingerprint (24 bytes, unique) + old-exe code match (0.95 vs next 0.14, 160 bytes)",
+      "old_185034": "0x2C4FF20"
+    },
+    "limbjets_core.RVA_GET_NAME": {
+      "value": "0x1890520",
+      "status": "verified",
+      "how": "NMS.py signature Engine.GetNodeName + FLIM 185034 fingerprint + old-exe code match (0.97 vs next 0.67, 125 bytes)",
+      "old_185034": "0x1889700"
+    },
+    "limbjets_core.RVA_LANGUAGE": {
+      "value": "0x6EFD3F0",
+      "status": "verified",
+      "how": "static cTkLanguageManager object in .data",
+      "old_185034": "0x6EF2CF0",
+      "cls": "cTkLanguageManager"
+    },
+    "limbjets_core.RVA_MENU_ACTION": {
+      "value": "0x146E8E0",
+      "status": "verified",
+      "how": "NMS.py signature MenuAction.MenuAction + old-exe code match (0.95 vs next 0.16, 160 bytes)",
+      "old_185034": "0x1469150"
+    },
+    "limbjets_core.RVA_QA_TRIGGER": {
+      "value": "0x1567BD0",
+      "status": "verified",
+      "how": "NMS.py signature cGcQuickActionMenu.TriggerAction + old-exe code match (0.91 vs next 0.09, 160 bytes)",
+      "old_185034": "0x1562220"
+    },
+    "limbjets_core.RVA_SET_TO_POSITION": {
+      "value": "0x149B4C0",
+      "status": "verified",
+      "how": "NMS.py signature cGcPlayer.SetToPosition + old-exe code match (0.88 vs next 0.13, 160 bytes)",
+      "old_185034": "0x1495CF0"
+    },
+    "limbjets_core.RVA_TRANSLATE": {
+      "value": "0x2C4D5A0",
+      "status": "verified",
+      "how": "NMS.py signature cTkLanguageManagerBase.Translate_internal + old-exe code match (0.95 vs next 0.12, 160 bytes)",
+      "old_185034": "0x2C45F70"
+    },
+    "limbjets_core.SET_LOCAL": {
+      "value": "0x18872E0",
+      "status": "verified",
+      "how": "FLIM 185034 fingerprint (24 bytes, unique)",
+      "old_185034": "0x18804C0"
+    },
+    "limbjets_core.SIM_SOLAR": {
+      "value": "0x72B6C0",
+      "status": "found",
+      "how": "PLAYER_OFF - (mPlayer - mpSolarSystem), heap ptr",
+      "old_185034": "0x72B610",
+      "note": "value is the Data offset; cGcSolarSystem has no vtable to check"
+    },
+    "limbjets_core.THRUSTERS_TBL": {
+      "value": "0xD5F18",
+      "status": "verified",
+      "how": "Data qword -> table of 0x70 jetpack entries",
+      "old_185034": "0xD5EC8",
+      "note": "18 entries, e.g. ['STANDARD', 'DARK', 'RAINBOW', 'RED']"
+    },
+    "limbjets_core.TP_AFTER": {
+      "value": "0x15536E0",
+      "status": "found",
+      "how": "old-exe code match (0.94 vs next 0.23, 160 bytes)",
+      "old_185034": "0x154DD30"
+    },
+    "limbjets_core.TP_BODY_POS": {
+      "value": "0x2D1FFA0",
+      "status": "found",
+      "how": "old-exe code match (0.94 vs next 0.35, 157 bytes)",
+      "old_185034": "0x2D18EA0"
+    },
+    "limbjets_core.TP_BODY_RB": {
+      "value": "0x2D1B5D0",
+      "status": "found",
+      "how": "old-exe code match (1.00 vs next 0.88, 8 bytes)",
+      "old_185034": "0x2D144D0"
+    },
+    "limbjets_core.TP_BODY_VEL": {
+      "value": "0x29A520",
+      "status": "found",
+      "how": "old-exe code match (1.00 vs next 0.64, 11 bytes)",
+      "old_185034": "0x29A0C0"
+    },
+    "limbjets_core.TP_CTRL_TM": {
+      "value": "0x5790F0",
+      "status": "found",
+      "how": "old-exe code match (0.92 vs next 0.15, 156 bytes)",
+      "old_185034": "0x575AD0"
+    },
+    "limbjets_core.TP_DATA_REGION": {
+      "value": "0x72D138",
+      "status": "found",
+      "how": "old-exe [reg+disp32] uses, 60/60 agree",
+      "old_185034": "0x72D088"
+    },
+    "limbjets_core.TP_FACE": {
+      "value": "0x2B28B0",
+      "status": "verified",
+      "how": "NMS.py signature cGcPlayer.SetFacing + old-exe code match (0.80 vs next 0.14, 160 bytes)",
+      "old_185034": "0x2B2450"
+    },
+    "limbjets_core.TP_PLAYER_POS": {
+      "value": "0x14B8FD0",
+      "status": "found",
+      "how": "old-exe code match (0.93 vs next 0.12, 160 bytes)",
+      "old_185034": "0x14B3860"
+    },
+    "limbjets_core.TP_RB_VEL": {
+      "value": "0x2D413C0",
+      "status": "found",
+      "how": "old-exe code match (1.00 vs next 0.77, 160 bytes)",
+      "old_185034": "0x2D3A2C0"
+    },
+    "limbjets_core.TP_REGION": {
+      "value": "0x2D63B80",
+      "status": "found",
+      "how": "old-exe code match (0.67 vs next 0.67, 12 bytes)",
+      "old_185034": "0x2D5CA60"
+    },
+    "limbjets_core.TP_REGION_DEF": {
+      "value": "0x2D63BB0",
+      "status": "found",
+      "how": "old-exe code match (0.75 vs next 0.62, 8 bytes)",
+      "old_185034": "0x2D5CA90"
+    },
+    "limbjets_core.TP_REGION_GLOBAL": {
+      "value": "0x537B8F0",
+      "status": "found",
+      "how": "old-exe RIP-relative references, 40/40 agree",
+      "old_185034": "0x5371260"
+    },
+    "limbjets_core.TP_TO_LOCAL": {
+      "value": "0x2D63190",
+      "status": "found",
+      "how": "old-exe code match (0.94 vs next 0.57, 89 bytes)",
+      "old_185034": "0x2D5C070"
+    },
+    "limbjets_core._PM_OFF": {
+      "value": "0x4DEDC0",
+      "status": "found",
+      "how": "old-exe [reg+disp32] uses, 58/59 agree",
+      "old_185034": "0x4DED20"
+    },
+    "limbjets_mod.JetLocatorBuilder": {
+      "value": "0x115C550",
+      "status": "verified",
+      "how": "RefreshJetpackEffect lambda operator()(cap, TkHandle)->bool via _Do_call thunk (RTTI) + FLIM 185034 fingerprint + old-exe code match (0.96 vs next 0.12, 160 bytes)",
+      "old_185034": "0x1157260"
+    },
+    "limbjets_mod.QuickMenuAddAction": {
+      "value": "0x1574CB0",
+      "status": "verified",
+      "how": "push_back called after MenuAction ctor, shifted exactly like TriggerAction + FLIM 185034 fingerprint + old-exe code match (1.00 vs next 0.12, 160 bytes)",
+      "old_185034": "0x156F300"
+    },
+    "limbjets_mod.RefreshJetpackEffect": {
+      "value": "0x115C200",
+      "status": "verified",
+      "how": "function installing the RefreshJetpackEffect lambda std::function vtables (RTTI) + FLIM 185034 fingerprint + old-exe code match (0.92 vs next 0.14, 160 bytes)",
+      "old_185034": "0x1156F10"
+    },
+    "lookup.BODY_HAVOK": {
+      "value": "0x90",
+      "status": "verified",
+      "how": "body->havok heap ptr, finite vel",
+      "old_185034": "0x90",
+      "note": "vel=(2.152404121602558e-08, -6.236774652279564e-08, 2.2267936117259524e-07)"
+    },
+    "lookup.CTRL_BODY": {
+      "value": "0x200",
+      "status": "verified",
+      "how": "embedded cTkCharacterRigidBody in controller",
+      "old_185034": "0x200"
+    },
+    "lookup.CTRL_RB": {
+      "value": "0xC0",
+      "status": "verified",
+      "how": "ctrl->rb->crb is cTkCharacterRigidBody",
+      "old_185034": "0xC0"
+    },
+    "lookup.GFX_SETTINGS": {
+      "value": "0x6EFD1A0",
+      "status": "verified",
+      "how": "global -> object with the settings-file FoV block at +0xb0",
+      "old_185034": "0x6EF2A90"
+    },
+    "lookup.HAVOK_VEL": {
+      "value": "0x60",
+      "status": "verified",
+      "how": "body->havok heap ptr, finite vel",
+      "old_185034": "0x60"
+    },
+    "lookup.PLAYER_COMP": {
+      "value": "0x5610",
+      "status": "verified",
+      "how": "player qword -> cGcPlayerCharacterComponent",
+      "old_185034": "0x5610"
+    },
+    "lookup.PLAYER_CTRL": {
+      "value": "0x160",
+      "status": "verified",
+      "how": "player qword -> cTkHavokCharacterController",
+      "old_185034": "0x160"
+    },
+    "lookup.PLAYER_WEAPON": {
+      "value": "0x3E0",
+      "status": "verified",
+      "how": "embedded cGcPlayerWeapon inside cGcPlayer",
+      "old_185034": "0x3E0"
+    },
+    "lookup.RB_CRB": {
+      "value": "0x320",
+      "status": "verified",
+      "how": "ctrl->rb->crb is cTkCharacterRigidBody",
+      "old_185034": "0x320"
+    },
+    "lookup.RES_MGR": {
+      "value": "0x6F08F20",
+      "status": "verified",
+      "how": "global -> resource manager (count, list of named resources)",
+      "old_185034": "0x6EFE870"
+    },
+    "lookup.VT.cGcPlayer": {
+      "value": "0x4B23C80",
+      "status": "found",
+      "how": "RTTI complete-object vtable",
+      "old_185034": "0x4B1A9A8"
+    },
+    "lookup.VT.cGcPlayerCharacterComponent": {
+      "value": "0x4BA38E0",
+      "status": "found",
+      "how": "RTTI complete-object vtable",
+      "old_185034": "0x4B9A4D8"
+    },
+    "lookup.VT.cGcPlayerWeapon": {
+      "value": "0x4B23DB8",
+      "status": "found",
+      "how": "RTTI complete-object vtable",
+      "old_185034": "0x4B1AA58"
+    },
+    "lookup.VT.cTkCharacterRigidBody": {
+      "value": "0x35E7E90",
+      "status": "found",
+      "how": "RTTI complete-object vtable",
+      "old_185034": "0x35DEEC0"
+    },
+    "lookup.VT.cTkHavokCharacterController": {
+      "value": "0x35E6FF0",
+      "status": "found",
+      "how": "RTTI complete-object vtable",
+      "old_185034": "0x35DE020"
+    },
+    "lookupcam.CENTER_START": {
+      "value": "0x128C",
+      "status": "verified",
+      "how": "G + NMS.py CharacterAirborneCam.CenterStartTime",
+      "note": "reads 0.400, FLIM expects [0.4]"
+    },
+    "lookupcam.CLOSE_DIST": {
+      "value": "0x5060",
+      "status": "verified",
+      "how": "G + NMS.py ThirdPersonCloseDistance",
+      "note": "reads 0.500, FLIM expects [0.5, 4.0]"
+    },
+    "lookupcam.CLOSE_X": {
+      "value": "0x5064",
+      "status": "verified",
+      "how": "G + NMS.py ThirdPersonCloseDistanceX",
+      "note": "reads 0.500, FLIM expects [0.5, -0.5]"
+    },
+    "lookupcam.G": {
+      "value": "0x504D2E0",
+      "status": "verified",
+      "how": "NMS.py globals pattern (GcCameraGlobals)",
+      "old_185034": "0x5043150"
+    },
+    "lookupcam.PAN_FAR": {
+      "value": "0x12E8",
+      "status": "verified",
+      "how": "G + NMS.py CharacterAirborneCam.PanFar",
+      "note": "reads 10.000, FLIM expects [10.0, 0.0]"
+    },
+    "lookupcam.PAN_NEAR": {
+      "value": "0x12EC",
+      "status": "verified",
+      "how": "G + NMS.py CharacterAirborneCam.PanNear",
+      "note": "reads 0.000, FLIM expects [0.0]"
+    },
+    "speedfx.GFX_BLUR": {
+      "value": "0xCC",
+      "status": "found",
+      "how": "NMS.py cTkGraphicsSettings.MotionBlurStrength",
+      "old_185034": "0xC8"
+    },
+    "speedfx.GFX_FOV_BLOCK": {
+      "value": "0xB0",
+      "status": "verified",
+      "how": "settings-file FoV values found there live",
+      "old_185034": "0xAC"
+    },
+    "viewdir.CAM_MAT": {
+      "value": "0x130",
+      "status": "verified",
+      "how": "matrix offset inside cGcCameraManager",
+      "old_185034": "0x130"
+    },
+    "viewdir.DATA_PTR": {
+      "value": "0x6F76958",
+      "status": "verified",
+      "how": "cGcApplication vtable in .data + mpData(0x38) -> heap pointer",
+      "old_185034": "0x6F6C288",
+      "note": "cGcApplication at RVA 0x6F76920"
+    },
+    "viewdir.MGR_OFF": {
+      "value": "0x92CE40",
+      "status": "verified",
+      "how": "embedded cGcCameraManager with orthonormal matrix",
+      "old_185034": "0x92CD50",
+      "cls": "cGcCameraManager",
+      "note": "other candidates: 0x92D1D0 cTkCameraBehaviourInterpolate +0x90"
+    },
+    "viewdir.MGR_VTABLE": {
+      "value": "0x4B22E30",
+      "status": "verified",
+      "how": "vtable of cGcCameraManager",
+      "old_185034": "0x4B19AD0",
+      "cls": "cGcCameraManager"
+    },
+    "viewdir.PLAYER_OFF": {
+      "value": "0x72CE90",
+      "status": "verified",
+      "how": "embedded cGcPlayer in Data",
+      "old_185034": "0x72CDE0"
+    },
+    "viewdir.PLAYER_UP": {
+      "value": "0x320",
+      "status": "verified",
+      "how": "mGraphicsMatrix(0x310) up row",
+      "old_185034": "0x320",
+      "note": "|up|=1.000"
+    },
+    "waterspeed.BLOCK": {
+      "value": "0x5331DB0",
+      "status": "verified",
+      "how": "GcPlayerGlobals underwater block reads 1025 / -20 / 0.3 live",
+      "note": "UnderwaterForce reads 18 (stock 15; mods change it)"
+    },
+    "hazard.UI_STRENGTH": {
+      "value": "0x52FA9D0",
+      "status": "found",
+      "how": "NMS.py globals pattern GcUIGlobals + HazardScreenEffectStrength"
+    }
+  }
+}
