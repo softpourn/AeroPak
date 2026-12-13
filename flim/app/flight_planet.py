@@ -229,7 +229,7 @@ IP_CHARGE_CUT = 0.25
 IP_CAPS_GRACE = 0.2
 IP_AUDIO_LATENCY = 0.04
 IP_BOOM_SHOCK = (1.0, 1.7, 2.6)
-IP_BOOM_PUNCH = ((6.0, 0.6, 0.7), (10.0, 1.1, 0.9), (16.0, 1.8, 1.3))
+IP_BOOM_PUNCH = ((15.0, 1.75, 1.2), (10.0, 1.1, 0.9), (16.0, 1.8, 1.3))  # AeroPak: pulse launch: +15 deg, 1.75 m back
 IP_BOOM_RUMBLE = ((0.6, 0.4, 0.35), (0.85, 0.7, 0.5), (1.0, 1.0, 0.8))
 IP_BOOM_SOUNDS = ((), ("ip_boom2", "sonic_boom"), ("ip_boom3", "sonic_boom"))
 IP_HUM_PITCH = (1.0, 1.5, 2.52)
@@ -4821,6 +4821,7 @@ def main():
             speed_frac = 1.6 if cruise else vn_c_ / top_c_
             top_s_ = max(1.0, MAX_SPEED * (THRUST_FWD / 18.0 / SPACE_DRAG_THRUST if space else MPS_LEVEL))
             speedfx.shake_speed(dt, 1.6 if cruise else float(np.linalg.norm(v)) / top_s_)
+            speedfx.set_charge(ip_auto_level(now, ip_auto) * len(CRUISE_TIERS) if ip_auto is not None else 0.0)
             if str(SET.effects.get("style", "minimal")).lower() == "minimal":
                 # AeroPak: the minimal style: only the camera easing back with speed, and a light blur
                 top_ = max(1.0, MAX_SPEED * (THRUST_FWD / 18.0 / SPACE_DRAG_THRUST if space else MPS_LEVEL))

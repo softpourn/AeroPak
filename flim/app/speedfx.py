@@ -102,6 +102,12 @@ WARP_SHAKE_HZ = (14.0, 23.0, 31.0, 9.0)
 WARP_SHAKE_BOOST = 0.35    # boosting in space: this share of the warp shake...
 WARP_SHAKE_BOOST_FROM = (1.05, 1.5)  # ...coming in across this speed / top speed (boost goes past 1)
 WARP_SHAKE_IN, WARP_SHAKE_OUT = 0.35, 0.8  # s
+# AeroPak: the pulse charge (space): while it charges the camera draws in toward your back, the view tightens
+# and a light rumble builds; the launch kick (the pulse's IP_BOOM_PUNCH) then throws it back out and wide.
+CHARGE_PULL = 0.15         # x the camera distance drawn in at full charge
+CHARGE_FOV = -6.0          # deg tighter at full charge
+CHARGE_SHAKE = 0.25        # share of the warp shake at full charge
+CHARGE_EASE_IN, CHARGE_EASE_OUT = 0.25, 0.12  # s
 class SpeedFX:
     def __init__(self):
         self.pm = self.base = None
@@ -114,6 +120,7 @@ class SpeedFX:
         self.effects_on = True
         self.fov_out = 0.0
         self.written = None
+        self.charge_t = self.charge = 0.0
     def start(self, pm, base):
         self.pm, self.base = pm, base
         try:
@@ -276,12 +283,17 @@ class SpeedFX:
         for i in range(3):
             self._damp(self.cur, self.vel, i, tgt[i], SPEED_EASE_IN if tgt[i] > self.cur[i] else SPEED_EASE_OUT, dt)
         dist = min(CAP_DIST, max(0.25, self.cur[0]))
-        self.zg_dist = dist if space else 1.0
         # AeroPak: our own camera rumble, in space only: full in the pulse drive, lighter boosting past cruise
         sk_t = 0.0
         if space and self.effects_on and WARP_SHAKE_ON:
             u_ = min(1.0, max(0.0, (f - WARP_SHAKE_BOOST_FROM[0]) / (WARP_SHAKE_BOOST_FROM[1] - WARP_SHAKE_BOOST_FROM[0])))
             sk_t = 1.0 if warp else WARP_SHAKE_BOOST * u_ * u_ * (3 - 2 * u_)
+        ct_ = self.charge_t if (space and self.effects_on) else 0.0
+        self.charge += (ct_ - self.charge) * (1.0 - math.exp(-dt / (CHARGE_EASE_IN if ct_ > self.charge else CHARGE_EASE_OUT)))
+        ch = self.charge = 0.0 if (ct_ == 0.0 and self.charge < 0.01) else self.charge
+        if ch > 0.0:
+            sk_t = max(sk_t, CHARGE_SHAKE * ch)
+            dist *= 1.0 - CHARGE_PULL * ch
         sk = getattr(self, "_sk", 0.0)
         sk += (sk_t - sk) * (1.0 - math.exp(-dt / (WARP_SHAKE_IN if sk_t > sk else WARP_SHAKE_OUT)))
         self._sk = sk = 0.0 if (sk_t == 0.0 and sk < 0.01) else sk
@@ -294,7 +306,10 @@ class SpeedFX:
             n2 = 0.6 * math.sin(ph[3]) + 0.4 * math.sin(ph[1] * 1.7)
             fov_j = WARP_SHAKE_FOV * sk * n1
             dist += WARP_SHAKE_DIST * sk * n2
-        q = (round(dist, 3), round(self.cur[1] + fov_j, 2), round(max(0.0, self.cur[2]), 3), 0.0)
+        self.zg_dist = dist if space else 1.0  # after the charge pull-in and rumble, so the live space camera gets them
+        pf, pb = self._punch_now() if self.effects_on else (0.0, 0.0)  # AeroPak: kicks (the pulse launch)
+        fov_ = max(-30.0, min(CAP_FOV, self.cur[1] + fov_j + CHARGE_FOV * ch + pf))
+        q = (round(dist, 3), round(fov_, 2), round(max(0.0, self.cur[2]), 3), round(pb, 3))
         self.fov_out = q[1]
         if q != self.written:
             self.written = q
@@ -492,5 +507,7 @@ def set_strength(k):
         return
     if math.isfinite(k):
         strength = max(0.0, min(STRENGTH_MAX, k))
+def set_charge(x):
+    _fx.charge_t = max(0.0, min(1.0, float(x)))
 def extra_fov():
     return _fx.fov_out
