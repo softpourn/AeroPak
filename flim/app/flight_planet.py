@@ -102,7 +102,9 @@ SHIP_DROP = {"space": 1100.0}
 # AeroPak: seconds the ship's boost takes to build to its top and to fall back after letting go (measured
 # 2026-12-07: planet 150 -> 1390 m/s in ~2.8 s, back in ~1.5 s; space 300 -> 3700 in ~4.5 s, back in ~3 s).
 # AeroPak's boost covers its own speed range in the same times.
-SHIP_BOOST_TIME = {"planet": (2.8, 1.5), "space": (4.5, 3.0)}
+# Tuned by feel for the true speeds below (the measured times were for the HUD's inflated boost range):
+# planet 206 -> 388 in ~1.5 s, back in ~1.2 s; space 206 -> 715 in ~2 s, back in ~1.5 s.
+SHIP_BOOST_TIME = {"planet": (1.5, 1.2), "space": (2.0, 1.5)}
 _SHIP_SHED = [0.0]      # m/s^2 the extra speed sheds at, set when it starts (0 = not shedding)
 # AeroPak: the ship's speeds (measured 2026-12-07), m/s: (full thrust, boost top). These replace the
 # [planet] / [space] top_speed and boost settings while SHIP_FEEL is on.
@@ -117,6 +119,9 @@ SHIP_SPEEDS = {"planet": (206.0, 388.0), "space": (206.0, 715.0)}
 # drops out this far above the planet, then straight down to the exit speed (the ship does it in a frame)
 SHIP_PULSE_KMS = 66.0
 SHIP_PULSE_DROP = 12000.0
+# AeroPak: approaching a planet, pulse speed eases down (speed <= K * height left above the drop-out point)
+# so you arrive near the exit speed instead of being cut from 66 km/s to it in one frame. K=1.5: ~3 s ease.
+SHIP_PULSE_APPROACH_K = 1.5
 SHIP_JERK_TIME = 0.0    # AeroPak: no engine to warm up: the full push from the first frame (the ship eases in ~0.3 s)
 _SHIP_PUSH = [0.0]      # the push right now, m/s^2
 SHIP_ARRIVE = 0.35      # seconds: the soft arrival at the throttle's speed (no lurch as you reach it)
@@ -212,7 +217,7 @@ CRUISE_FAR = (450000.0, 5.5)
 CRUISE_FLOOR = 1500.0
 CRUISE_TURN = 0.35
 CRUISE_OUT = 1.0
-CRUISE_OUT_SPEED = 950.0  # measured: the ship leaves pulse at ~950 m/s (MiniWarpExitSpeed says 600)
+CRUISE_OUT_SPEED = 600.0  # MiniWarpExitSpeed (the 950 "measured" was likely the HUD, which reads space x2)
 CRUISE_OUT_ATMO = 0.3
 CRUISE_COOLDOWN = 2.0  # MiniWarpCooldownTime
 CRUISE_FILL = 3.0
@@ -237,7 +242,7 @@ CRUISE_DRAIN = 2.0
 CRUISE_LOW = 1000.0
 # AeroPak: warp speed eases in and out in log-speed space (a critically damped spring), so it starts gently,
 # swells, and settles at the pulse drive's top speed instead of doubling every third of a second
-WARP_W_UP = 12.0    # 1/s: the ship jumps to pulse speed at once after the charge (~0.4 s here, was ~2 s)
+WARP_W_UP = 6.0     # 1/s: after the charge, pulse speed swells in over ~0.8 s (was 12: a ~0.4 s jump)
 WARP_W_DOWN = 4.0   # 1/s: slowing for a planet or a lower cap
 WARP_W_EXIT = 15.0  # 1/s: the ship drops out of pulse in one frame (~0.3 s here, was ~1.3 s)
 CRUISE_TIERS = ((1000.0, 200000.0),)  # AeroPak: one warp stage (was three: 6, 50, 200 km/s), separate from boost
@@ -4140,6 +4145,8 @@ def main():
                 cruise_spd = math.exp(x_ + warp_lr * dt)
                 if cruise_h is not None:
                     lim_ = max(CRUISE_MIN, (cruise_h - 0.5 * CRUISE_FLOOR) / CRUISE_AHEAD)
+                    if SHIP_FEEL:  # AeroPak: ease down on the way in, arriving at the exit speed as it drops out
+                        lim_ = min(lim_, max(CRUISE_OUT_SPEED, SHIP_PULSE_APPROACH_K * (cruise_h - SHIP_PULSE_DROP)))
                     if cruise_spd > lim_:
                         cruise_spd, warp_lr = lim_, min(0.0, warp_lr)
                 sp_ = float(np.linalg.norm(v))
