@@ -137,8 +137,8 @@ LOOK_PITCH_FULL = math.radians(28)
 YAW_RATE_MAX = math.radians(90)   # AeroPak 2026-12-08: ship-like (was 200)
 STEER_YAW_RATE = math.radians(90)    # AeroPak 2026-12-08: ship-like (was 150)
 STEER_PITCH_RATE = math.radians(115)
-SHIP_CAM_DELAY = 0.15                 # AeroPak 2026-12-08: moving, the camera swings back behind you after this (ship camera)
-SHIP_CAM_FREE_BELOW = 15.0            # m/s: slower than this the camera looks around freely (a stopped ship)
+SHIP_CAM_DELAY = 0.0                  # AeroPak 2026-12-13: let go of the right stick and the camera swings back at once (ship)
+SHIP_CAM_FREE_BELOW = 0.0             # m/s: the ship camera never stays where you left it, even at a stop (no camera lock)
 PAD_CENTER_DELAY = 1.5                # and how soon the camera swings back behind you after a look around
 PITCH_RATE_MAX = math.radians(90)  # AeroPak 2026-12-08: ship-like (was 160)
 PITCH_LIMIT = math.radians(85)
@@ -712,7 +712,8 @@ if BASE:
 SHIP_FRAME = {}
 SHIP_LOOK_T = [-99.0]
 SHIP_FACE = [None, -99.0]
-SHIP_FACE_RATE = math.radians(30.0)  # recorded: the ship camera drifts back ~30 deg/s
+SHIP_FACE_RATE = math.radians(180.0)  # AeroPak 2026-12-13: the body turns back onto the heading quickly (damped, below), so
+# the game's own ship-camera glide (its centring settings) is what you see; at 30 deg/s it was a slow crawl back
 SHIP_DBG = [0.0, 0.0]
 def ship_steer_space(dt, cf, cu, speed, start_f=None):
     """AeroPak 2026-12-08: ship steering in space: your own heading, turned by the left stick at the ship's eased
@@ -2878,7 +2879,7 @@ def main():
         if cwant_[1]:
             # AeroPak 2026-12-08: ship camera: moving, it stays behind you (swings back at once, with the game's own drag,
             # and springs back if you push it round); stopped, it looks around freely
-            cwant_ = (on, True, float(np.linalg.norm(v)) > SHIP_CAM_FREE_BELOW)
+            cwant_ = (on, True, float(np.linalg.norm(v)) >= SHIP_CAM_FREE_BELOW)
         if cwant_ != center_on and shoulder.ok():
             center_on = cwant_
             # AeroPak: steering with the left stick, the camera swings back behind you like a ship's
@@ -3575,7 +3576,7 @@ def main():
                             SHIP_LOOK_T[0] = now  # the right stick is looking around: the camera is free
                     except Exception:
                         pass
-                    moving_ = float(np.linalg.norm(v)) > SHIP_CAM_FREE_BELOW
+                    moving_ = float(np.linalg.norm(v)) >= SHIP_CAM_FREE_BELOW
                     if player and freeze is None and xhold is None and now - SHIP_LOOK_T[0] > (SHIP_CAM_DELAY if moving_ else PAD_CENTER_DELAY):  # never fights the right stick
                         try:  # AeroPak: the game's own facing eases onto your heading (~30 deg/s, the ship's return), so
                             # its camera drifts back behind you instead of snapping
@@ -3584,7 +3585,7 @@ def main():
                                 SHIP_FACE[0] = gb_ if gb_ is not None else fwd
                             fc_ = SHIP_FACE[0]
                             a_f = math.acos(max(-1.0, min(1.0, float(np.dot(fc_, fwd)))))
-                            st_f = min(a_f, SHIP_FACE_RATE * dt, a_f * ease(dt, 0.35))
+                            st_f = min(a_f, SHIP_FACE_RATE * dt, a_f * ease(dt, 0.2))
                             if a_f > 1e-4:
                                 ax_f = np.cross(fc_, fwd)
                                 nf_ = float(np.linalg.norm(ax_f))
