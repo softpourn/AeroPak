@@ -492,6 +492,15 @@ LT_BRAKE = 2.2        # AeroPak: (old) 1/s exponential brake: speed fell to a th
 LT_BRAKE_ACC = 50.0   # m/s^2
 LT_BRAKE_K = 0.6      # 1/s
 LT_THROTTLE_TIME = 2.0  # s: full L2 takes the throttle from full to none in this time
+# AeroPak 2026-12-13: ground skim. Flying fast and hitting the ground (the game's controller stops your descent),
+# the downward part of your flight turns into a glide along the surface at the same speed, with a little lift,
+# instead of a crash or a landing. Slower than GSKIM_MIN_SPEED (or landing on purpose) it lands as before.
+# (Water has FLIM's own skim; ground height isn't known ahead, so this works from the contact itself.)
+GSKIM = True
+GSKIM_MIN_SPEED = 40.0   # m/s along the ground
+GSKIM_LIFT = 4.0         # m/s up at the moment of contact
+GSKIM_SINK = 1.0         # m/s: for GSKIM_HOLD after a contact you can't sink faster than this (you hug the surface)
+GSKIM_HOLD = 0.6         # s
 LAND_NEAR = 300.0         # AeroPak: m above the planet's sea level: closer than this, holding Square lands gracefully
 LAND_NEAR_SPACE = 25000.0  # m: in space this near a planet, holding Square brings you down onto it
 LAND_DESCENT = (5.0, 45.0)  # m/s down: slowest near the ground, fastest high up (altitude / 2.5 between)
@@ -2437,6 +2446,7 @@ def main():
     water_seen, water_pos = -9.0, None
     surf_pt, surf_t, raw_w_prev = None, -9.0, None
     skim_ok, skimming = True, False
+    gskim_until, gskim_t0 = 0.0, 0.0  # AeroPak: ground skim
     verify = None
     verify_miss = 0
     import waterhold
@@ -4405,6 +4415,25 @@ def main():
                         skimming = True
                 except Exception:
                     pass
+            if GSKIM and on and not space and not water and pull is None and not landing and not stalled:
+                # AeroPak 2026-12-13: ground skim (see GSKIM)
+                vd_g = float(np.dot(v, up))
+                vh_g = v - up * vd_g
+                hs_g = float(np.linalg.norm(vh_g))
+                if hs_g >= GSKIM_MIN_SPEED and now - last_blocked < 0.05 and vd_g < 0.0:
+                    if now > gskim_until:
+                        gskim_t0 = now
+                        print(f"surface skim: {hs_g:.0f} m/s along the ground", flush=True)
+                    gskim_until = now + GSKIM_HOLD
+                    want_vd = GSKIM_LIFT
+                elif now < gskim_until and vd_g < -GSKIM_SINK:
+                    want_vd = -GSKIM_SINK
+                else:
+                    want_vd = None
+                if want_vd is not None and hs_g > 1e-3:
+                    sp_g = float(np.linalg.norm(v))  # same speed: what went down now goes along
+                    k_g = math.sqrt(max(0.0, sp_g * sp_g - want_vd * want_vd)) / hs_g
+                    v = vh_g * k_g + up * want_vd
             if pull is not None:
                 pd_ = None
                 try:
@@ -4797,6 +4826,8 @@ def main():
                   and (not (fw or st or cl > 0) or steep or (landing and cl <= 0))):  # AeroPak: a landing touches down
                 on_ground_ = my_state is not None and my_state in states and charstate.read(my_state) in charstate.GROUND
                 grounded = now - last_blocked < 0.1 or on_ground_
+                if grounded and GSKIM and now < gskim_until + 0.3 and not landing:
+                    grounded = False  # AeroPak: skimming the ground at speed, not landing
                 if grounded:
                     grounded_since = grounded_since or now
                     if now - grounded_since > (0.25 if on_ground_ else LAND_BLOCK_HOLD):
